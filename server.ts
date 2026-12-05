@@ -1279,9 +1279,58 @@ const sanitizeSpreadsheetId = (val: unknown): string => {
   return /^[a-zA-Z0-9_-]{10,120}$/.test(s) ? s : DEFAULT_WEEKLY_WARNING_SPREADSHEET_ID;
 };
 
+const normalizeAppsScriptWebAppUrl = (
+  val: unknown,
+): { url: string | null; reason?: string } => {
+  if (typeof val !== 'string' || !val.trim()) {
+    return { url: null };
+  }
+  const raw = val.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return {
+      url: null,
+      reason: 'Đường dẫn Web App Apps Script không đúng định dạng URL (phải bắt đầu bằng https://script.google.com/.../exec).',
+    };
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'script.google.com') {
+    return {
+      url: null,
+      reason: 'URL Apps Script phải thuộc tên miền https://script.google.com/...',
+    };
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  if (/\/(edit|home\/projects)/.test(cleanPath)) {
+    return {
+      url: null,
+      reason:
+        'Bạn đang dán link trang soạn thảo code (/edit), KHÔNG phải link Web App (/exec). Hãy vào Triển khai > Quản lý các mục đã triển khai để sao chép URL Ứng dụng web có đuôi /exec.',
+    };
+  }
+  if (/\/dev$/.test(cleanPath)) {
+    return {
+      url: null,
+      reason:
+        'Bạn đang dán link bản thử nghiệm (/dev). Hãy vào Triển khai > Quản lý các mục đã triển khai để sao chép URL Ứng dụng web chính thức có đuôi /exec.',
+    };
+  }
+  const isValidExecPath =
+    /^\/macros\/(?:u\/\d+\/)?s\/[a-zA-Z0-9_-]{15,220}\/exec$/.test(cleanPath) ||
+    /^\/a\/macros\/[^/]+\/s\/[a-zA-Z0-9_-]{15,220}\/exec$/.test(cleanPath);
+  if (!isValidExecPath) {
+    return {
+      url: null,
+      reason:
+        'URL Web App Apps Script không hợp lệ (phải có dạng https://script.google.com/macros/s/.../exec hoặc /a/macros/.../s/.../exec).',
+    };
+  }
+  return { url: `https://script.google.com${cleanPath}` };
+};
+
 const isValidAppsScriptExecUrl = (val: unknown): val is string => {
-  if (typeof val !== 'string') return false;
-  return /^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]{15,200}\/exec$/.test(val.trim());
+  return normalizeAppsScriptWebAppUrl(val).url !== null;
 };
 
 let weeklyWarningConfigState: WeeklyWarningSheetServerConfig = {
@@ -1483,7 +1532,7 @@ app.post('/api/weekly-warning-config', (req, res) => {
   }
 });
 
-const TEAM_LEADER_PROCESSING_SHEET_NAME = 'Trưởng nhóm xử lý';
+const TEAM_LEADER_PROCESSING_SHEET_NAME = 'KD xử lý vi phạm CheckOut';
 const REQUIRED_WEEKLY_SCHEMA_VERSION = 8;
 
 async function verifyWeeklyAppsScriptSchema(scriptUrl: string): Promise<{
@@ -1512,7 +1561,10 @@ async function verifyWeeklyAppsScriptSchema(scriptUrl: string): Promise<{
 
 function findTeamLeaderPublicTab(tabs: Array<{ name: string; gid: string }>) {
   const targetLower = TEAM_LEADER_PROCESSING_SHEET_NAME.trim().toLowerCase();
-  return tabs.find(t => t.name.trim().toLowerCase() === targetLower);
+  return (
+    tabs.find(t => t.name.trim().toLowerCase() === targetLower) ||
+    tabs.find(t => t.name.trim().toLowerCase() === 'trưởng nhóm xử lý')
+  );
 }
 
 // No-login check whether a week already has records inside sheet "Trưởng nhóm xử lý"
@@ -1589,7 +1641,7 @@ app.get('/api/weekly-warning-sheet/check', async (req, res) => {
   } catch (err: any) {
     res.status(500).json({
       success: false,
-      error: err?.message || 'Không thể kiểm tra sheet "Trưởng nhóm xử lý" trên Google Sheet.',
+      error: err?.message || `Không thể kiểm tra sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}" trên Google Sheet.`,
     });
   }
 });
@@ -1763,14 +1815,14 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
         sheetTitle: appsJson.sheetTitle || TEAM_LEADER_PROCESSING_SHEET_NAME,
         existingRowCount: Number(appsJson.existingRowCount || 0),
         tabUrl: appsJson.tabUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${appsJson.sheetId}`,
-        message: appsJson.message || 'Tuần này đã tồn tại trong sheet "Trưởng nhóm xử lý".',
+        message: appsJson.message || `Tuần này đã tồn tại trong sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}".`,
       });
     }
 
     if (!appsJson.success) {
       return res.status(502).json({
         success: false,
-        message: appsJson.error || appsJson.message || 'Google Apps Script báo lỗi khi ghi vào sheet "Trưởng nhóm xử lý".',
+        message: appsJson.error || appsJson.message || `Google Apps Script báo lỗi khi ghi vào sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}".`,
       });
     }
 
@@ -1809,7 +1861,7 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
     if (sourceRows.length > 0 && totalRowsVerified < sourceRows.length) {
       return res.status(502).json({
         success: false,
-        message: `Đọc kiểm tra lại sheet "Trưởng nhóm xử lý" chỉ thấy ${totalRowsVerified}/${sourceRows.length} hồ sơ của tuần này. Vui lòng thử lại.`,
+        message: `Đọc kiểm tra lại sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}" chỉ thấy ${totalRowsVerified}/${sourceRows.length} hồ sơ của tuần này. Vui lòng thử lại.`,
       });
     }
 
@@ -1850,8 +1902,8 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
       totalRowsVerified,
       message:
         mode === 'create'
-          ? `Đã ghi thành công ${Number(appsJson.addedCount || sourceRows.length)} cơ sở vào sheet "Trưởng nhóm xử lý" (đã kiểm tra đọc lại ${totalRowsVerified} dòng).`
-          : `Đã cập nhật sheet "Trưởng nhóm xử lý" lúc ${syncedAt}: ${Number(appsJson.updatedCount || 0)} dòng cập nhật, ${Number(appsJson.addedCount || 0)} thêm mới, ${Number(appsJson.resolvedCount || 0)} không còn cảnh báo.`,
+          ? `Đã ghi thành công ${Number(appsJson.addedCount || sourceRows.length)} cơ sở vào sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}" (đã kiểm tra đọc lại ${totalRowsVerified} dòng).`
+          : `Đã cập nhật sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}" lúc ${syncedAt}: ${Number(appsJson.updatedCount || 0)} dòng cập nhật, ${Number(appsJson.addedCount || 0)} thêm mới, ${Number(appsJson.resolvedCount || 0)} không còn cảnh báo.`,
     });
   } catch (err: any) {
     res.status(500).json({
@@ -1944,6 +1996,425 @@ app.post('/api/weekly-warning-sheet/update-row', async (req, res) => {
     res.status(500).json({
       success: false,
       message: err?.message || 'Lỗi lưu cập nhật lên Google Sheet.',
+    });
+  }
+});
+
+const PARENT_FEEDBACK_SHEET_NAME = 'Xử lý Phản hồi của phụ huynh';
+const REQUIRED_PARENT_FEEDBACK_SCHEMA_VERSION = 4;
+
+function getParentFeedbackWeekInMonthServer(year: number, month1To12: number, day: number): number {
+  const monthIdx = month1To12 - 1;
+  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  const buckets: number[][] = [];
+  let cur: number[] = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dt = new Date(year, monthIdx, d);
+    if (dt.getDay() === 1 && cur.length > 0) {
+      buckets.push(cur);
+      cur = [];
+    }
+    cur.push(d);
+  }
+  if (cur.length > 0) buckets.push(cur);
+  while (buckets.length > 4) {
+    if (buckets[0].length <= buckets[buckets.length - 1].length) {
+      const head = buckets.shift()!;
+      buckets[0] = head.concat(buckets[0]);
+    } else {
+      const tail = buckets.pop()!;
+      buckets[buckets.length - 1] = buckets[buckets.length - 1].concat(tail);
+    }
+  }
+  for (let i = 0; i < buckets.length; i++) {
+    if (buckets[i].includes(day)) return i + 1;
+  }
+  if (day <= 7) return 1;
+  if (day <= 14) return 2;
+  if (day <= 21) return 3;
+  return 4;
+}
+
+function rowBelongsToParentFeedbackPeriodServer(
+  rowCode: string,
+  rowPeriodLabel: string,
+  rowDateStr: string,
+  periodCode: string,
+  periodLabel: string,
+): boolean {
+  const pCode = (periodCode || 'PF_ALL').trim();
+  if (pCode === 'PF_ALL') return true;
+
+  const code = (rowCode || '').trim();
+  const rPer = (rowPeriodLabel || '').trim();
+  const rDate = (rowDateStr || '').trim();
+
+  const mMonthWeek = /^PF_(\d{4})-(\d{2})_W([1-4])$/.exec(pCode);
+  if (mMonthWeek) {
+    const [, yyyy, mm, w] = mMonthWeek;
+    const prefix = `Tuần ${w}_${mm}/${yyyy}_`.toLowerCase();
+    if (code.toLowerCase().startsWith(prefix)) return true;
+    const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+    if (dm && dm[2].padStart(2, '0') === mm && dm[3] === yyyy) {
+      const wNum = getParentFeedbackWeekInMonthServer(Number(yyyy), Number(mm), Number(dm[1]));
+      if (String(wNum) === w) return true;
+    }
+    return periodLabel !== '' && rPer === periodLabel;
+  }
+
+  const mAllWeek = /^PF_ALL_W([1-4])$/.exec(pCode);
+  if (mAllWeek) {
+    const w = mAllWeek[1];
+    if (new RegExp(`^Tuần\\s*${w}_`, 'i').test(code)) return true;
+    const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+    if (dm) {
+      const wNum = getParentFeedbackWeekInMonthServer(Number(dm[3]), Number(dm[2]), Number(dm[1]));
+      if (String(wNum) === w) return true;
+    }
+    return periodLabel !== '' && rPer === periodLabel;
+  }
+
+  const mMonth = /^PF_(\d{4})-(\d{2})$/.exec(pCode);
+  if (mMonth) {
+    const [, yyyy, mm] = mMonth;
+    if (code.startsWith(`${pCode}__`)) return true;
+    if (new RegExp(`^Tuần\\s*\\d+_${mm}/${yyyy}_`, 'i').test(code)) return true;
+    const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+    if (dm && dm[2].padStart(2, '0') === mm && dm[3] === yyyy) return true;
+    if (rPer && rPer.includes(`Tháng ${mm}/${yyyy}`)) return true;
+    return periodLabel !== '' && rPer === periodLabel;
+  }
+
+  return code.startsWith(`${pCode}__`) || (periodLabel !== '' && rPer === periodLabel);
+}
+
+async function verifyParentFeedbackAppsScriptSchema(scriptUrl: string): Promise<{
+  supported: boolean;
+  schemaVersion: number;
+}> {
+  try {
+    const pingResp = await fetch(scriptUrl.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'parent_feedback_ping' }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    const pingText = await pingResp.text().catch(() => '');
+    const pingJson: any = pingText ? JSON.parse(pingText) : null;
+    const schemaVersion = Number(pingJson?.schemaVersion || 0);
+    const supported =
+      Boolean(pingResp.ok) &&
+      pingJson?.parentFeedbackSupported === true &&
+      schemaVersion >= REQUIRED_PARENT_FEEDBACK_SCHEMA_VERSION;
+    return { supported, schemaVersion };
+  } catch {
+    return { supported: false, schemaVersion: 0 };
+  }
+}
+
+// GET /api/parent-feedback-sheet/check
+// Check whether a period already has records inside tab "Xử lý Phản hồi của phụ huynh"
+app.get('/api/parent-feedback-sheet/check', async (req, res) => {
+  try {
+    const spreadsheetId = sanitizeSpreadsheetId(req.query.spreadsheetId || weeklyWarningConfigState.spreadsheetId);
+    const periodCode = String(req.query.periodCode || 'PF_ALL').trim() || 'PF_ALL';
+    const periodLabel = String(req.query.periodLabel || '').trim();
+    const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+
+    const tabs = await fetchPublicSpreadsheetTabs(spreadsheetId);
+    const matchedTab = tabs.find(
+      (t) => t.name.trim().toLowerCase() === PARENT_FEEDBACK_SHEET_NAME.trim().toLowerCase(),
+    );
+
+    if (!matchedTab) {
+      return res.json({
+        success: true,
+        result: {
+          spreadsheetFound: true,
+          spreadsheetId,
+          spreadsheetUrl,
+          periodExists: false,
+          periodCode,
+          sheetTitle: PARENT_FEEDBACK_SHEET_NAME,
+          existingRowCount: 0,
+          tabUrl: spreadsheetUrl,
+        },
+      });
+    }
+
+    const rows = await fetchPublicSheetCsvRows(spreadsheetId, matchedTab.gid);
+    const header0 = String(rows[0]?.[0] || '').trim();
+    const sheetIdNum = parseInt(matchedTab.gid, 10) || 0;
+    const tabUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${matchedTab.gid}`;
+
+    let existingRowCount = 0;
+    if (header0 === 'Mã hồ sơ') {
+      existingRowCount = rows.slice(1).filter((r) => {
+        const code = String(r?.[0] || '').trim();
+        const rPeriod = String(r?.[1] || '').trim();
+        const rDate = String(r?.[2] || '').trim();
+        const student = String(r?.[3] || '').trim();
+        if (!code && !student) return false;
+        return rowBelongsToParentFeedbackPeriodServer(code, rPeriod, rDate, periodCode, periodLabel);
+      }).length;
+    } else if (header0 === 'Ngày') {
+      const dataRows = rows.slice(1).filter((r) => String(r?.[0] || '').trim() || String(r?.[1] || '').trim());
+      existingRowCount = dataRows.filter((r) =>
+        rowBelongsToParentFeedbackPeriodServer('', '', String(r?.[0] || '').trim(), periodCode, periodLabel),
+      ).length;
+    }
+
+    return res.json({
+      success: true,
+      result: {
+        spreadsheetFound: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        periodExists: existingRowCount > 0,
+        periodCode,
+        sheetId: sheetIdNum,
+        sheetTitle: matchedTab.name,
+        existingRowCount,
+        tabUrl,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || `Không thể kiểm tra tab "${PARENT_FEEDBACK_SHEET_NAME}" trên Google Sheet.`,
+    });
+  }
+});
+
+// POST /api/parent-feedback-sheet/sync
+// Create or update parent feedback tracking rows inside tab "Xử lý Phản hồi của phụ huynh"
+// on spreadsheet "Xử lý vi phạm" (1003lfdUh6S_Tkg5H4qChw7KrziAon1uvgkoFMj9FK0E) with CSV verification
+app.post('/api/parent-feedback-sheet/sync', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const spreadsheetId = sanitizeSpreadsheetId(body.spreadsheetId || DEFAULT_WEEKLY_WARNING_SPREADSHEET_ID);
+    const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+    const targetSheetName =
+      (typeof body.targetSheetName === 'string' && body.targetSheetName.trim()) ||
+      PARENT_FEEDBACK_SHEET_NAME;
+    const periodCode = String(body.periodCode || 'PF_ALL').trim() || 'PF_ALL';
+    const periodLabel = String(body.periodLabel || '').trim();
+    const mode = body.mode === 'update' ? 'update' : 'create';
+    const sourceRows = Array.isArray(body.sourceRows)
+      ? body.sourceRows
+      : (Array.isArray(body.feedbackRows) ? body.feedbackRows : []);
+
+    if (!sourceRows.length) {
+      return res.status(400).json({
+        success: false,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: 'Không có dòng phản hồi nào để đồng bộ.',
+      });
+    }
+
+    const rawScriptUrl =
+      (typeof body.scriptUrl === 'string' && body.scriptUrl.trim()) ||
+      weeklyWarningConfigState.appsScriptUrl ||
+      configuredNewSheetScriptUrl ||
+      DEFAULT_NEW_SHEET_APPS_SCRIPT_URL;
+
+    const normalizedUrl = normalizeAppsScriptWebAppUrl(rawScriptUrl);
+    if (!normalizedUrl.url) {
+      return res.status(400).json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: normalizedUrl.reason || 'Chưa có đường dẫn Web App Google Apps Script hợp lệ cho file Google Sheet.',
+      });
+    }
+    const scriptUrlCandidate = normalizedUrl.url;
+
+    const appsResp = await fetch(scriptUrlCandidate, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'sync_parent_feedback_handling',
+        spreadsheetId,
+        targetSheetName,
+        periodCode,
+        periodLabel,
+        mode,
+        sourceRows,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+
+    const respText = await appsResp.text().catch(() => '');
+    let appsJson: any = null;
+    try {
+      appsJson = JSON.parse(respText);
+    } catch {
+      appsJson = null;
+    }
+
+    if (!appsJson) {
+      const lowerBody = respText.toLowerCase();
+      const isPermissionOrLoginHtml =
+        appsResp.status === 401 ||
+        appsResp.status === 403 ||
+        lowerBody.includes('accounts.google.com') ||
+        lowerBody.includes('servicelogin') ||
+        lowerBody.includes('sorry, unable to open the file') ||
+        lowerBody.includes('sign in');
+      if (isPermissionOrLoginHtml) {
+        return res.json({
+          success: false,
+          needsScriptUpdate: true,
+          spreadsheetId,
+          spreadsheetUrl,
+          message:
+            'Link Apps Script (/exec) vừa dán đang bị Google chặn quyền truy cập vì chưa chọn "Bất kỳ ai". Hãy vào Apps Script > Triển khai > Quản lý các mục đã triển khai > biểu tượng bút (Chỉnh sửa) > Ai có quyền truy cập: chọn "Bất kỳ ai" (Anyone) > Triển khai rồi thử lại.',
+        });
+      }
+      return res.json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: `Apps Script trả về phản hồi không hợp lệ (HTTP ${appsResp.status}). Vui lòng kiểm tra đã dán đúng URL Web App (/exec) và chọn quyền truy cập "Bất kỳ ai".`,
+      });
+    }
+
+    if (appsJson.parentFeedbackSupported !== true) {
+      if (appsJson.status === 'error' || appsJson.success === false) {
+        return res.status(502).json({
+          success: false,
+          spreadsheetId,
+          spreadsheetUrl,
+          message: `Apps Script báo lỗi khi thực thi: ${appsJson.error || appsJson.message || 'Lỗi không xác định'}`,
+        });
+      }
+      const rawPreview = JSON.stringify(appsJson).slice(0, 180);
+      const looksLikeDoGetOnly = appsJson.status === 'ok' && !appsJson.success;
+      return res.json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: looksLikeDoGetOnly
+          ? `Link vừa dán đang chạy vào doGet thay vì doPost (phản hồi nhận được: ${rawPreview}). Hãy tạo 1 dự án Apps Script mới tinh tại https://script.new, dán mã riêng bên dưới và Triển khai > Ứng dụng web > Ai có quyền truy cập: "Bất kỳ ai".`
+          : `Link Apps Script vừa dán vẫn trả về phản hồi CŨ (${rawPreview}). Nguyên nhân thường gặp là trong dự án Apps Script vẫn còn 1 file .gs khác (ví dụ "Mã.gs") chứa hàm doPost cũ đè lên, hoặc khi Triển khai chưa chuyển Phiên bản sang "Phiên bản mới". Khuyên dùng: mở https://script.new tạo script riêng (không đụng script cũ) rồi dán mã mới bên dưới!`,
+      });
+    }
+
+    if (Number(appsJson.schemaVersion || 0) < REQUIRED_PARENT_FEEDBACK_SCHEMA_VERSION) {
+      return res.json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message:
+          'Apps Script cần cập nhật bản mới (tạo 5 lựa chọn dropdown cho cột K "Phương án xử lý" và không tự điền nội dung). Vui lòng sao chép lại mã mới bên dưới và Triển khai > Quản lý các mục đã triển khai > Chỉnh sửa > Chọn "Phiên bản mới" > Triển khai.',
+      });
+    }
+
+    if (appsJson.alreadyExists) {
+      const sheetIdNum = Number(appsJson.sheetId || 0);
+      return res.json({
+        success: false,
+        alreadyExists: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        sheetId: sheetIdNum,
+        sheetTitle: String(appsJson.sheetTitle || targetSheetName),
+        existingRowCount: Number(appsJson.existingRowCount || 0),
+        tabUrl: appsJson.tabUrl || (sheetIdNum ? `${spreadsheetUrl}#gid=${sheetIdNum}` : spreadsheetUrl),
+        message: appsJson.message || `Dữ liệu phản hồi kỳ này đã tồn tại trong tab "${targetSheetName}".`,
+      });
+    }
+
+    if (!appsJson.success) {
+      return res.status(502).json({
+        success: false,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: appsJson.error || appsJson.message || 'Google Apps Script báo lỗi khi đồng bộ phản hồi.',
+      });
+    }
+
+    // Persist working Apps Script URL on server so reload / other views keep using it
+    if (scriptUrlCandidate !== weeklyWarningConfigState.appsScriptUrl) {
+      persistWeeklyWarningConfig({
+        ...weeklyWarningConfigState,
+        appsScriptUrl: scriptUrlCandidate,
+        updatedAt: new Date().toISOString(),
+      });
+      configuredNewSheetScriptUrl = scriptUrlCandidate;
+    }
+
+    // Mandatory readback verification from live Google Sheet CSV (best-effort if public CSV cache lags)
+    const sheetIdStr = String(appsJson.sheetId ?? '');
+    let csvMatchedCount = 0;
+    if (sheetIdStr) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const readRows = await fetchPublicSheetCsvRows(spreadsheetId, sheetIdStr);
+          const readStartIdx = String(readRows[0]?.[0] || '').trim() === 'Mã hồ sơ' ? 1 : 0;
+          csvMatchedCount = readRows
+            .slice(readStartIdx)
+            .filter((r) => {
+              const code = String(r?.[0] || '').trim();
+              const rPeriod = String(r?.[1] || '').trim();
+              const rDate = String(r?.[2] || '').trim();
+              const student = String(r?.[3] || '').trim();
+              if (!code && !student) return false;
+              return rowBelongsToParentFeedbackPeriodServer(code, rPeriod, rDate, periodCode, periodLabel);
+            }).length;
+          if (csvMatchedCount >= sourceRows.length) break;
+        } catch {}
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 900));
+      }
+    }
+
+    const totalRowsVerified = Math.max(csvMatchedCount, Number(appsJson.totalRowsVerified || 0));
+    if (sourceRows.length > 0 && totalRowsVerified < sourceRows.length) {
+      return res.status(502).json({
+        success: false,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: `Đọc kiểm tra lại tab "${targetSheetName}" chỉ thấy ${totalRowsVerified}/${sourceRows.length} hồ sơ. Vui lòng thử lại.`,
+      });
+    }
+
+    const syncedAt = String(appsJson.syncedAt || '');
+    const sheetIdNum = Number(appsJson.sheetId || 0);
+    const tabUrl = sheetIdNum ? `${spreadsheetUrl}#gid=${sheetIdNum}` : spreadsheetUrl;
+
+    return res.json({
+      success: true,
+      mode,
+      spreadsheetId,
+      spreadsheetUrl,
+      tabUrl,
+      sheetId: sheetIdNum,
+      sheetTitle: String(appsJson.sheetTitle || targetSheetName),
+      periodCode,
+      syncedAt,
+      updatedCount: Number(appsJson.updatedCount || 0),
+      addedCount: Number(appsJson.addedCount || 0),
+      skippedCount: Number(appsJson.skippedCount || 0),
+      totalRowsVerified,
+      totalSheetRows: Number(appsJson.totalSheetRows || totalRowsVerified),
+      editTriggerActive:
+        typeof appsJson.editTriggerActive === 'boolean' ? appsJson.editTriggerActive : undefined,
+      editTriggerError: appsJson.editTriggerError ? String(appsJson.editTriggerError) : undefined,
+      message:
+        appsJson.message ||
+        (mode === 'create'
+          ? `Đã ghi thành công ${Number(appsJson.addedCount || sourceRows.length)} phản hồi vào tab "${targetSheetName}" (đã kiểm tra đọc lại ${totalRowsVerified} dòng).`
+          : `Đã cập nhật tab "${targetSheetName}" lúc ${syncedAt}: ${Number(appsJson.updatedCount || 0)} dòng cập nhật, ${Number(appsJson.addedCount || 0)} thêm mới.`),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      message: err?.message || 'Lỗi kết nối đồng bộ Google Sheet.',
     });
   }
 });

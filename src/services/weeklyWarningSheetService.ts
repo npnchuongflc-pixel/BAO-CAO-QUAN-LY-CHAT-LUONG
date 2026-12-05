@@ -18,7 +18,7 @@ export type WeeklyTrackingStatus =
   | 'Đã đóng'
   | 'Không còn cảnh báo sau cập nhật';
 
-export const TEAM_LEADER_SHEET_NAME = 'Trưởng nhóm xử lý';
+export const TEAM_LEADER_SHEET_NAME = 'KD xử lý vi phạm CheckOut';
 
 export const WEEKLY_SHEET_HEADERS = [
   'Mã hồ sơ',
@@ -1257,7 +1257,10 @@ async function migrateWeeklyOAuthSheetIfNeeded(
 
 function findTeamLeaderTab(sheets: SheetTabInfo[]): SheetTabInfo | undefined {
   const targetLower = TEAM_LEADER_SHEET_NAME.trim().toLowerCase();
-  return sheets.find(s => s.title.trim().toLowerCase() === targetLower);
+  return (
+    sheets.find(s => s.title.trim().toLowerCase() === targetLower) ||
+    sheets.find(s => s.title.trim().toLowerCase() === 'trưởng nhóm xử lý')
+  );
 }
 
 function findMatchingWeekTab(

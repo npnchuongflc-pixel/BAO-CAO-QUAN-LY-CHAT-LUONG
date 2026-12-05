@@ -37,8 +37,16 @@ export interface ImprovementCategoryMeta {
   color: string;
 }
 
-/** 7 nhóm vấn đề cần cải thiện theo chuẩn báo cáo */
+/** 8 nhóm vấn đề cần cải thiện theo chuẩn báo cáo */
 export const IMPROVEMENT_CATEGORIES: ImprovementCategoryMeta[] = [
+  {
+    key: 'student_safety',
+    label: 'Vấn đề an toàn của học viên',
+    shortLabel: 'An toàn học viên',
+    description:
+      'An toàn thân thể, té ngã, va đập, đánh nhau/xô xát/bắt nạt, đón trả bé, đi lạc, thiết bị điện và giám sát an toàn trẻ.',
+    color: '#D93025'
+  },
   {
     key: 'teacher_pedagogy',
     label: 'Giáo viên và phương pháp giảng dạy',
@@ -187,7 +195,31 @@ const ISSUE_ACTION_REGEXES: RegExp[] = [
   'hỏi không',
   'bỏ ngang',
   'miễn phí',
-  'tính phí'
+  'tính phí',
+  'mất an toàn',
+  'không an toàn',
+  'chưa an toàn',
+  'ko an toàn',
+  'nguy hiểm',
+  'té',
+  'ngã',
+  'chấn thương',
+  'va đập',
+  'trầy xước',
+  'bầm',
+  'đánh nhau',
+  'đánh bạn',
+  'xô xát',
+  'bắt nạt',
+  'đi lạc',
+  'bị lạc',
+  'trơn trượt',
+  'kẹp tay',
+  'kẹp cửa',
+  'chảy máu',
+  'bị thương',
+  'ổ điện',
+  'hở điện'
 ]
   .map(vnWord)
   .concat([/\bchật/iu]);
@@ -213,10 +245,44 @@ const PURE_POSITIVE_CLAUSE_CUES = [
   'rất thích',
   'cảm ơn',
   'cám ơn',
-  'rõ ràng'
+  'rõ ràng',
+  'rất an toàn'
 ];
 
 const CATEGORY_RULES: Array<{ key: ImprovementCategoryKey; patterns: Array<string | RegExp> }> = [
+  {
+    key: 'student_safety',
+    patterns: [
+      'an toàn',
+      'nguy hiểm',
+      vnWord('té'),
+      vnWord('ngã'),
+      'chấn thương',
+      'va đập',
+      'trầy xước',
+      'bầm tím',
+      'đánh nhau',
+      'đánh bạn',
+      'xô xát',
+      'bắt nạt',
+      'đi lạc',
+      'bị lạc',
+      'người lạ',
+      'giao nhầm',
+      'tự ý ra ngoài',
+      'chạy ra ngoài',
+      'trơn trượt',
+      'ổ điện',
+      'hở điện',
+      'lan can',
+      'kẹp tay',
+      'kẹp cửa',
+      'bị thương',
+      'chảy máu',
+      'sơ cứu',
+      'tai nạn'
+    ]
+  },
   {
     key: 'teacher_pedagogy',
     patterns: [
@@ -786,13 +852,114 @@ export function buildMonthlyQualityTrend(
   return result;
 }
 
+const GENERIC_PERSON_NAMES = new Set([
+  'phụ huynh',
+  'phu huynh',
+  'ph',
+  'khách hàng',
+  'khach hang',
+  'học viên',
+  'hoc vien',
+  'anh',
+  'chị',
+  'chi',
+  'bố',
+  'mẹ',
+  'ba',
+  'má',
+  'chưa xác định',
+  'unknown',
+  'n/a',
+  'na'
+]);
+
+function normalizePersonKey(raw: string): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/^ph\s*(bé)?:?\s*/i, '')
+    .replace(/^phụ\s*huynh\s*(bé)?:?\s*/i, '')
+    .replace(/^bé\s*:?\s*/i, '')
+    .replace(/[()\-–—_.,:;!?/\\]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length < 2 || GENERIC_PERSON_NAMES.has(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
+/**
+ * Kiểm soát và loại bỏ các đánh giá trùng lặp của cùng phụ huynh/học viên trong kỳ (giữ bản ghi mới nhất/đầy đủ nhất).
+ */
+export function deduplicateParentReviews(rows: SheetRowItem[]): {
+  unique: SheetRowItem[];
+  duplicateCount: number;
+} {
+  const sorted = [...rows].sort((a, b) => {
+    const ta = (a.responseAt ?? a.sentAt)?.getTime() ?? 0;
+    const tb = (b.responseAt ?? b.sentAt)?.getTime() ?? 0;
+    if (tb !== ta) return tb - ta;
+    return (b.detail?.trim().length ?? 0) - (a.detail?.trim().length ?? 0);
+  });
+
+  const seenCustomers = new Set<string>();
+  const seenMultiWordStudents = new Set<string>();
+  const seenNoCustomerStudents = new Set<string>();
+  const seenAnonDetails = new Set<string>();
+
+  const unique: SheetRowItem[] = [];
+
+  for (const item of sorted) {
+    const customerKey = normalizePersonKey(item.customer || '');
+    const studentKey = normalizePersonKey(item.student || '');
+    const facilityKey = (item.facility || '').toLowerCase().trim();
+    const detailKey = normalizeForMatch(item.detail || '')
+      .replace(/[.!,?❤️👍⭐️🌟;:\-–—]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const isMultiWordStudent = studentKey.includes(' ') && studentKey.length >= 6;
+    const studentFacilityKey = studentKey ? `${studentKey}::${facilityKey}` : '';
+
+    let isDuplicate = false;
+    if (customerKey && seenCustomers.has(customerKey)) {
+      isDuplicate = true;
+    } else if (isMultiWordStudent && seenMultiWordStudents.has(studentFacilityKey)) {
+      isDuplicate = true;
+    } else if (!customerKey && studentFacilityKey && seenNoCustomerStudents.has(studentFacilityKey)) {
+      isDuplicate = true;
+    } else if (!customerKey && !studentKey && detailKey && seenAnonDetails.has(`${facilityKey}::${detailKey}`)) {
+      isDuplicate = true;
+    }
+
+    if (isDuplicate) continue;
+
+    unique.push(item);
+    if (customerKey) seenCustomers.add(customerKey);
+    if (isMultiWordStudent) seenMultiWordStudents.add(studentFacilityKey);
+    if (!customerKey && studentFacilityKey) seenNoCustomerStudents.add(studentFacilityKey);
+    if (!customerKey && !studentKey && detailKey) seenAnonDetails.add(`${facilityKey}::${detailKey}`);
+  }
+
+  return {
+    unique,
+    duplicateCount: Math.max(0, rows.length - unique.length)
+  };
+}
+
 export function buildParetoIssues(repliesInPeriod: SheetRowItem[]): {
   paretoIssues: ParetoIssueItem[];
   uniqueFeedbackAnalyzedCount: number;
+  rawFeedbackAnalyzedCount: number;
+  duplicateFeedbackFilteredCount: number;
   totalIssueMentions: number;
 } {
-  // Chỉ lọc các phản hồi có nội dung chữ góp ý thực chất (kể cả 4–5 sao), không trùng bản ghi phản hồi
-  const feedbackWithComments = repliesInPeriod.filter((item) => hasActionableFeedbackText(item));
+  // Lọc phản hồi có nội dung chữ góp ý thực chất (kể cả 4–5 sao) và kiểm soát loại trùng theo phụ huynh
+  const rawFeedbackWithComments = repliesInPeriod.filter((item) => hasActionableFeedbackText(item));
+  const rawFeedbackAnalyzedCount = rawFeedbackWithComments.length;
+  const { unique: feedbackWithComments, duplicateCount: duplicateFeedbackFilteredCount } =
+    deduplicateParentReviews(rawFeedbackWithComments);
   const uniqueFeedbackAnalyzedCount = feedbackWithComments.length;
 
   const bucketMap = new Map<ImprovementCategoryKey, CategorizedCommentRecord[]>();
@@ -850,6 +1017,8 @@ export function buildParetoIssues(repliesInPeriod: SheetRowItem[]): {
   return {
     paretoIssues,
     uniqueFeedbackAnalyzedCount,
+    rawFeedbackAnalyzedCount,
+    duplicateFeedbackFilteredCount,
     totalIssueMentions
   };
 }
@@ -858,13 +1027,17 @@ export function computePart1Metrics(
   scopedRows: SheetRowItem[],
   startDate: Date,
   endDate: Date,
-  referenceNow: Date = new Date()
+  referenceNow: Date = new Date(),
+  options?: { isAllTime?: boolean }
 ): Part1Metrics {
+  const isAllTime = Boolean(options?.isAllTime);
   const nowMs = referenceNow.getTime();
   const { prevStart, prevEnd } = getEquivalentPreviousPeriod(startDate, endDate);
 
   // Kỳ hiện tại
-  const sentItems = scopedRows.filter((e) => isDateInRange(e.sentAt, startDate, endDate));
+  const sentItems = isAllTime
+    ? scopedRows.filter((e) => e.sentAt != null)
+    : scopedRows.filter((e) => isDateInRange(e.sentAt, startDate, endDate));
   const maturedSentItems = sentItems.filter(
     (e) => e.sentAt && nowMs - e.sentAt.getTime() >= UNIFIED_WAIT_MS
   );
@@ -878,25 +1051,31 @@ export function computePart1Metrics(
     isWithinUnifiedWaitWindow(e)
   );
 
-  const replyItems = scopedRows.filter(
-    (e) => e.rating != null && isDateInRange(e.responseAt, startDate, endDate)
-  );
+  const replyItems = isAllTime
+    ? scopedRows.filter((e) => e.rating != null)
+    : scopedRows.filter(
+        (e) => e.rating != null && isDateInRange(e.responseAt, startDate, endDate)
+      );
   const satisfiedItems = replyItems.filter((e) => (e.rating ?? 0) >= 4);
   const attentionItems = replyItems.filter((e) => (e.rating ?? 5) <= 3);
 
   const hasAnyScopeData = sentItems.length > 0 || replyItems.length > 0;
 
-  // Kỳ trước tương đương
-  const prevSentItems = scopedRows.filter((e) => isDateInRange(e.sentAt, prevStart, prevEnd));
+  // Kỳ trước tương đương (không so sánh khi chọn Toàn bộ thời gian)
+  const prevSentItems = isAllTime
+    ? []
+    : scopedRows.filter((e) => isDateInRange(e.sentAt, prevStart, prevEnd));
   const prevMaturedSent = prevSentItems.filter(
     (e) => e.sentAt && nowMs - e.sentAt.getTime() >= UNIFIED_WAIT_MS
   );
   const prevMaturedCohortWithinWait = prevMaturedSent.filter((e) =>
     isWithinUnifiedWaitWindow(e)
   );
-  const prevReplyItems = scopedRows.filter(
-    (e) => e.rating != null && isDateInRange(e.responseAt, prevStart, prevEnd)
-  );
+  const prevReplyItems = isAllTime
+    ? []
+    : scopedRows.filter(
+        (e) => e.rating != null && isDateInRange(e.responseAt, prevStart, prevEnd)
+      );
   const prevSatisfiedItems = prevReplyItems.filter((e) => (e.rating ?? 0) >= 4);
   const prevAttentionItems = prevReplyItems.filter((e) => (e.rating ?? 5) <= 3);
 
@@ -1045,14 +1224,22 @@ export function computePart1Metrics(
     referenceNow
   );
   const monthlyQualityTrend = buildMonthlyQualityTrend(scopedRows, startDate, endDate);
-  const { paretoIssues, uniqueFeedbackAnalyzedCount, totalIssueMentions } =
-    buildParetoIssues(replyItems);
+  const { unique: uniqueReplies, duplicateCount: duplicateReplyCount } =
+    deduplicateParentReviews(replyItems);
+  const {
+    paretoIssues,
+    uniqueFeedbackAnalyzedCount,
+    rawFeedbackAnalyzedCount,
+    duplicateFeedbackFilteredCount,
+    totalIssueMentions
+  } = buildParetoIssues(replyItems);
 
   return {
     start: startDate,
     end: endDate,
     prevStart,
     prevEnd,
+    isAllTime,
     waitWindowDays: UNIFIED_WAIT_DAYS,
     kpiTargetRate: RESPONSE_RATE_KPI,
     hasAnyScopeData,
@@ -1098,6 +1285,10 @@ export function computePart1Metrics(
     monthlyQualityTrend,
     paretoIssues,
     uniqueFeedbackAnalyzedCount,
+    rawFeedbackAnalyzedCount,
+    duplicateFeedbackFilteredCount,
+    uniqueReplyCount: uniqueReplies.length,
+    duplicateReplyCount,
     totalIssueMentions
   };
 }

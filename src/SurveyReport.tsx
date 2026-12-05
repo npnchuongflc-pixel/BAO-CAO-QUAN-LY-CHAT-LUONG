@@ -11,15 +11,12 @@ import {
   formatDate,
   MIN_RANK_REPLIES
 } from './services/sheetService';
-import { computePart1Metrics } from './services/zaloPart1Service';
-import { FilterPanel } from './components/FilterPanel';
-import { SourceProof } from './components/SourceProof';
+import { computePart1Metrics, hasActionableFeedbackText } from './services/zaloPart1Service';
+import { FilterPanel, MonthOption } from './components/FilterPanel';
 import { KpiGrid } from './components/KpiGrid';
 import { DashboardGrid } from './components/DashboardGrid';
 import { Part1DrilldownModal } from './components/Part1DrilldownModal';
 import { FacilityTable } from './components/FacilityTable';
-import { LowStarFacilitiesReport } from './components/LowStarFacilitiesReport';
-import { CommentSentimentPieReport } from './components/CommentSentimentPieReport';
 import { FeedbackTable } from './components/FeedbackTable';
 
 function getCurrentMonthRange(referenceDate = new Date()) {
@@ -29,6 +26,36 @@ function getCurrentMonthRange(referenceDate = new Date()) {
   return {
     start: formatDateInput(new Date(year, month, 1)),
     end: formatDateInput(new Date(year, month + 1, 0))
+  };
+}
+
+function getAllTimeDateRange(rows: SheetRowItem[]): { startDate: Date; endDate: Date } {
+  let minTs = Infinity;
+  let maxTs = -Infinity;
+  for (const row of rows) {
+    if (row.sentAt) {
+      const t = row.sentAt.getTime();
+      if (t < minTs) minTs = t;
+      if (t > maxTs) maxTs = t;
+    }
+    if (row.responseAt) {
+      const t = row.responseAt.getTime();
+      if (t < minTs) minTs = t;
+      if (t > maxTs) maxTs = t;
+    }
+  }
+  if (!Number.isFinite(minTs) || !Number.isFinite(maxTs)) {
+    const cur = getCurrentMonthRange();
+    return {
+      startDate: new Date(`${cur.start}T00:00:00`),
+      endDate: new Date(`${cur.end}T23:59:59`)
+    };
+  }
+  const minD = new Date(minTs);
+  const maxD = new Date(maxTs);
+  return {
+    startDate: new Date(minD.getFullYear(), minD.getMonth(), minD.getDate(), 0, 0, 0, 0),
+    endDate: new Date(maxD.getFullYear(), maxD.getMonth(), maxD.getDate(), 23, 59, 59, 999)
   };
 }
 
@@ -54,7 +81,7 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
       course: 'Tất cả'
     };
   });
-  const [sortField, setSortField] = useState<string>('performance');
+  const [sortField, setSortField] = useState<string>('low');
   const [part1Drilldown, setPart1Drilldown] = useState<Part1DrilldownState>(null);
 
   const loadData = useCallback(async () => {
@@ -135,37 +162,90 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
     return Number.isFinite(latest) ? new Date(latest) : null;
   }, [data]);
 
-  // Preset Date Selection
-  const handlePreset = useCallback(
-    (preset: 'month' | '30' | '90' | 'year') => {
-      const anchor = new Date();
-      const start = new Date(anchor);
-      const end = new Date(anchor);
+  const monthOptions = useMemo<MonthOption[]>(() => {
+    const keys = new Set<string>();
+    const addDateMonth = (d: Date | null) => {
+      if (!d) return;
+      keys.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    };
+    const now = new Date();
+    addDateMonth(now);
+    addDateMonth(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+    for (const row of data) {
+      addDateMonth(row.sentAt);
+      addDateMonth(row.responseAt);
+    }
+    if (filters.start && /^\d{4}-\d{2}/.test(filters.start)) {
+      keys.add(filters.start.slice(0, 7));
+    }
 
-      if (preset === 'month') {
-        const currentMonth = getCurrentMonthRange(anchor);
-        setFilters((prev) => ({
-          ...prev,
-          start: currentMonth.start,
-          end: currentMonth.end
-        }));
-        return;
-      } else if (preset === '30') {
-        start.setDate(start.getDate() - 29);
-      } else if (preset === '90') {
-        start.setDate(start.getDate() - 89);
-      } else if (preset === 'year') {
-        start.setMonth(0, 1);
-      }
+    return Array.from(keys)
+      .sort((a, b) => b.localeCompare(a))
+      .map((key) => {
+        const [yStr, mStr] = key.split('-');
+        const year = Number(yStr);
+        const month = Number(mStr);
+        const range = getCurrentMonthRange(new Date(year, month - 1, 1));
+        return {
+          value: key,
+          label: `Tháng ${mStr}/${yStr}`,
+          start: range.start,
+          end: range.end
+        };
+      });
+  }, [data, filters.start]);
 
+  const selectedMonthKey = useMemo(() => {
+    if (filters.start === 'all' || filters.end === 'all') return 'all';
+    if (filters.start && /^\d{4}-\d{2}/.test(filters.start)) {
+      return filters.start.slice(0, 7);
+    }
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  }, [filters.start, filters.end]);
+
+  const handleSelectMonth = useCallback((monthKey: string) => {
+    if (monthKey === 'all') {
       setFilters((prev) => ({
         ...prev,
-        start: formatDateInput(start),
-        end: formatDateInput(end)
+        start: 'all',
+        end: 'all'
       }));
-    },
-    []
-  );
+      return;
+    }
+    const [yStr, mStr] = monthKey.split('-');
+    const year = Number(yStr);
+    const month = Number(mStr);
+    if (!Number.isFinite(year) || !Number.isFinite(month)) return;
+    const range = getCurrentMonthRange(new Date(year, month - 1, 1));
+    setFilters((prev) => ({
+      ...prev,
+      start: range.start,
+      end: range.end
+    }));
+  }, []);
+
+  const handlePresetMonth = useCallback((preset: 'current' | 'previous' | 'all') => {
+    if (preset === 'all') {
+      setFilters((prev) => ({
+        ...prev,
+        start: 'all',
+        end: 'all'
+      }));
+      return;
+    }
+    const anchor = new Date();
+    const target =
+      preset === 'previous'
+        ? new Date(anchor.getFullYear(), anchor.getMonth() - 1, 1)
+        : new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+    const range = getCurrentMonthRange(target);
+    setFilters((prev) => ({
+      ...prev,
+      start: range.start,
+      end: range.end
+    }));
+  }, []);
 
   const handleResetFilters = useCallback(() => {
     const currentMonth = getCurrentMonthRange();
@@ -184,8 +264,10 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
   const reportData = useMemo<PeriodReportData | null>(() => {
     if (!filters.start || !filters.end) return null;
 
-    const startDate = new Date(`${filters.start}T00:00:00`);
-    const endDate = new Date(`${filters.end}T23:59:59`);
+    const isAllTime = filters.start === 'all' || filters.end === 'all';
+    const allRange = isAllTime ? getAllTimeDateRange(data) : null;
+    const startDate = allRange ? allRange.startDate : new Date(`${filters.start}T00:00:00`);
+    const endDate = allRange ? allRange.endDate : new Date(`${filters.end}T23:59:59.999`);
 
     // Match facility, subject, course
     const scopedRows = data.filter(
@@ -196,10 +278,14 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
     );
 
     // Current period metrics
-    const sentInPeriod = scopedRows.filter((e) => isDateInRange(e.sentAt, startDate, endDate));
-    const repliesInPeriod = scopedRows.filter(
-      (e) => e.rating != null && isDateInRange(e.responseAt, startDate, endDate)
-    );
+    const sentInPeriod = isAllTime
+      ? scopedRows.filter((e) => e.sentAt != null)
+      : scopedRows.filter((e) => isDateInRange(e.sentAt, startDate, endDate));
+    const repliesInPeriod = isAllTime
+      ? scopedRows.filter((e) => e.rating != null)
+      : scopedRows.filter(
+          (e) => e.rating != null && isDateInRange(e.responseAt, startDate, endDate)
+        );
     const cohortReplies = sentInPeriod.filter((e) => e.rating != null);
     const lowReplies = repliesInPeriod.filter((e) => (e.rating ?? 5) <= 3);
 
@@ -225,10 +311,14 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
     const prevEndDate = new Date(startDate.getTime() - 1);
     const prevStartDate = new Date(prevEndDate.getTime() - (daysInPeriod - 1) * 86400000);
 
-    const prevSent = scopedRows.filter((e) => isDateInRange(e.sentAt, prevStartDate, prevEndDate));
-    const prevReplies = scopedRows.filter(
-      (e) => e.rating != null && isDateInRange(e.responseAt, prevStartDate, prevEndDate)
-    );
+    const prevSent = isAllTime
+      ? []
+      : scopedRows.filter((e) => isDateInRange(e.sentAt, prevStartDate, prevEndDate));
+    const prevReplies = isAllTime
+      ? []
+      : scopedRows.filter(
+          (e) => e.rating != null && isDateInRange(e.responseAt, prevStartDate, prevEndDate)
+        );
     const prevAvg = prevReplies.length
       ? prevReplies.reduce((sum, e) => sum + (e.rating ?? 0), 0) / prevReplies.length
       : 0;
@@ -402,7 +492,7 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
         return (b.rankScore ?? -1) - (a.rankScore ?? -1) || (a.rank ?? 9999) - (b.rank ?? 9999);
       }
       if (sortField === 'low') {
-        return b.rankLow - a.rankLow || (a.rank ?? 9999) - (b.rank ?? 9999);
+        return b.low - a.low || b.rankLow - a.rankLow || (a.rank ?? 9999) - (b.rank ?? 9999);
       }
       if (sortField === 'replies') {
         return b.rankReplies - a.rankReplies || (a.rank ?? 9999) - (b.rank ?? 9999);
@@ -442,10 +532,20 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
       rate: m.sent ? m.replies / m.sent : null
     }));
 
-    // Feedback verification list
-    const feedbackList = repliesInPeriod
-      .filter((e) => e.detail || (e.rating ?? 5) <= 3)
-      .sort((a, b) => (b.responseAt?.getTime() ?? 0) - (a.responseAt?.getTime() ?? 0));
+    // Feedback verification list: chịu sự điều khiển của toàn bộ bộ lọc (Thời gian, Cơ sở, Môn học, Loại khảo sát)
+    // Chỉ giữ đánh giá 1-3★ và nhận xét 4-5★ có ý phàn nàn / góp ý
+    const feedbackReplies = isAllTime
+      ? scopedRows.filter((e) => e.rating != null)
+      : scopedRows.filter(
+          (e) => e.rating != null && isDateInRange(e.responseAt ?? e.sentAt, startDate, endDate)
+        );
+    const feedbackList = feedbackReplies
+      .filter((e) => (e.rating != null && e.rating <= 3) || hasActionableFeedbackText(e))
+      .sort(
+        (a, b) =>
+          ((b.responseAt ?? b.sentAt)?.getTime() ?? 0) -
+          ((a.responseAt ?? a.sentAt)?.getTime() ?? 0)
+      );
 
     // Response latency
     const delays = cohortReplies
@@ -495,12 +595,14 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
     };
   }, [data, filters, sortField]);
 
-  // Phần 1 – Chỉ số tổng quan & 4 biểu đồ phân tích
+  // Phần 1 – Chỉ số tổng quan & 3 biểu đồ phân tích
   const part1Metrics = useMemo(() => {
     if (!filters.start || !filters.end) return null;
 
-    const startDate = new Date(`${filters.start}T00:00:00`);
-    const endDate = new Date(`${filters.end}T23:59:59`);
+    const isAllTime = filters.start === 'all' || filters.end === 'all';
+    const allRange = isAllTime ? getAllTimeDateRange(data) : null;
+    const startDate = allRange ? allRange.startDate : new Date(`${filters.start}T00:00:00`);
+    const endDate = allRange ? allRange.endDate : new Date(`${filters.end}T23:59:59`);
 
     const scopedRows = data.filter(
       (e) =>
@@ -509,8 +611,21 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
         (filters.course === 'Tất cả' || e.course === filters.course)
     );
 
-    return computePart1Metrics(scopedRows, startDate, endDate);
+    return computePart1Metrics(scopedRows, startDate, endDate, new Date(), { isAllTime });
   }, [data, filters]);
+
+  const selectedPeriodLabel = useMemo(() => {
+    return selectedMonthKey === 'all'
+      ? 'Toàn bộ thời gian'
+      : monthOptions.find((m) => m.value === selectedMonthKey)?.label || selectedMonthKey;
+  }, [selectedMonthKey, monthOptions]);
+
+  const activeFilterSummary = useMemo(() => {
+    const facLabel = filters.facility === 'Tất cả' ? 'Tất cả cơ sở' : `Cơ sở ${filters.facility}`;
+    const subLabel = filters.subject === 'Tất cả' ? 'Tất cả môn' : `Môn ${filters.subject}`;
+    const courseLabel = filters.course === 'Tất cả' ? 'Giữa khóa & Cuối khóa' : filters.course;
+    return `${selectedPeriodLabel} · ${facLabel} · ${subLabel} · ${courseLabel}`;
+  }, [selectedPeriodLabel, filters.facility, filters.subject, filters.course]);
 
   // CSV Export Handler
   const handleExportCsv = useCallback(() => {
@@ -545,7 +660,10 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `bao-cao-zalo-${filters.start}-${filters.end}.csv`;
+    link.download =
+      filters.start === 'all' || filters.end === 'all'
+        ? 'bao-cao-zalo-toan-bo-thoi-gian.csv'
+        : `bao-cao-zalo-${filters.start}-${filters.end}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }, [reportData, filters]);
@@ -555,20 +673,15 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
               <FilterPanel
                 filters={filters}
                 onFilterChange={(updates) => setFilters((prev) => ({ ...prev, ...updates }))}
-                onPreset={handlePreset}
+                onSelectMonth={handleSelectMonth}
+                onPresetMonth={handlePresetMonth}
                 onReset={handleResetFilters}
+                monthOptions={monthOptions}
+                selectedMonthKey={selectedMonthKey}
                 facilities={filterOptions.facilities}
                 subjects={filterOptions.subjects}
                 courses={filterOptions.courses}
               />
-
-              {!error && data.length > 0 && (
-                <SourceProof
-                  totalCount={data.length}
-                  latestDate={latestDate}
-                  syncDate={syncTime}
-                />
-              )}
 
               {error && (
                 <section className="error-banner">
@@ -590,38 +703,39 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
                 reportData &&
                 part1Metrics && (
                   <>
-                    <KpiGrid
-                      metrics={part1Metrics}
-                      onSelectKpi={(kpiId) => setPart1Drilldown({ kind: 'kpi', kpiId })}
-                    />
-                    <DashboardGrid
-                      metrics={part1Metrics}
-                      onSelectStar={(stars) => setPart1Drilldown({ kind: 'star', stars })}
-                      onSelectIssue={(categoryKey) =>
-                        setPart1Drilldown({ kind: 'issue', categoryKey })
-                      }
-                    />
+                    <div
+                      className="zalo-metric-section rounded-2xl border border-[#CFE0ED] bg-[#EAF2F9] p-4 sm:p-5 space-y-4"
+                      aria-label="Phần 1 - Chỉ số tổng quan và phân tích trực quan"
+                    >
+                      <KpiGrid
+                        metrics={part1Metrics}
+                        onSelectKpi={(kpiId) => setPart1Drilldown({ kind: 'kpi', kpiId })}
+                      />
+                      <DashboardGrid
+                        metrics={part1Metrics}
+                        onSelectStar={(stars) => setPart1Drilldown({ kind: 'star', stars })}
+                        onSelectIssue={(categoryKey) =>
+                          setPart1Drilldown({ kind: 'issue', categoryKey })
+                        }
+                      />
+                    </div>
                     <Part1DrilldownModal
                       drilldown={part1Drilldown}
                       metrics={part1Metrics}
                       onClose={() => setPart1Drilldown(null)}
                     />
-                    <CommentSentimentPieReport
-                      replies={reportData.replies}
-                      feedback={reportData.feedback}
-                    />
                     <FacilityTable
                       facilities={reportData.facilities}
+                      replies={reportData.replies}
                       sortField={sortField}
                       onSortChange={setSortField}
                     />
-                    <LowStarFacilitiesReport
-                      facilities={reportData.facilities}
-                      feedback={reportData.feedback}
-                      lowFeedback={reportData.low}
-                    />
                     <FeedbackTable
                       feedback={reportData.feedback}
+                      periodKey={selectedMonthKey}
+                      periodLabel={selectedPeriodLabel}
+                      selectedMonthKey={selectedMonthKey}
+                      filterSummary={activeFilterSummary}
                       onExportCsv={handleExportCsv}
                       onRefresh={loadData}
                     />

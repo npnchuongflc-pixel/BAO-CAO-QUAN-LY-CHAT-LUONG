@@ -110,11 +110,18 @@ function weeklyScriptUrl(candidate: unknown): string {
   const value = typeof candidate === 'string' && candidate.trim()
     ? candidate.trim() : IMAGE_REVIEW_SCRIPT_URL;
   const parsed = new URL(value);
-  if (parsed.protocol !== 'https:' || parsed.hostname !== 'script.google.com' ||
-      !/^\/macros\/s\/[\w-]+\/exec$/.test(parsed.pathname) || parsed.search || parsed.hash) {
-    throw new Error('Đường dẫn Google Apps Script không hợp lệ.');
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  const isValidExecPath =
+    /^\/macros\/(?:u\/\d+\/)?s\/[a-zA-Z0-9_-]{15,220}\/exec$/.test(cleanPath) ||
+    /^\/a\/macros\/[^/]+\/s\/[a-zA-Z0-9_-]{15,220}\/exec$/.test(cleanPath);
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'script.google.com' || !isValidExecPath) {
+    throw new Error(
+      /\/(edit|home\/projects)/.test(cleanPath)
+        ? 'Bạn đang dán link trang soạn thảo code (/edit). Hãy vào Triển khai > Quản lý các mục đã triển khai để lấy URL Web App (/exec).'
+        : 'Đường dẫn Google Apps Script không hợp lệ (cần có đuôi /exec).',
+    );
   }
-  return value;
+  return `https://script.google.com${cleanPath}`;
 }
 
 async function weeklyScriptPost(scriptUrl: string, payload: unknown, timeout = 20_000): Promise<any> {
@@ -214,7 +221,7 @@ export default {
         const mode = body.mode === 'update' ? 'update' : 'create';
         const response = await weeklyScriptPost(scriptUrl, {
           action: 'sync_weekly_warning_report', spreadsheetId,
-          targetSheetName: 'Trưởng nhóm xử lý', sheetTitle: 'Trưởng nhóm xử lý',
+          targetSheetName: 'KD xử lý vi phạm CheckOut', sheetTitle: 'KD xử lý vi phạm CheckOut',
           weekCode, weekPrefix, startIso: week.startIso, endIso: week.endIso,
           mode, sourceRows,
         }, 30_000);
@@ -224,7 +231,7 @@ export default {
         }
         if (response.alreadyExists) {
           return weeklyJson({ success: false, alreadyExists: true,
-            sheetId: Number(response.sheetId || 0), sheetTitle: response.sheetTitle || 'Trưởng nhóm xử lý',
+            sheetId: Number(response.sheetId || 0), sheetTitle: response.sheetTitle || 'KD xử lý vi phạm CheckOut',
             existingRowCount: Number(response.existingRowCount || 0),
             message: response.message || 'Tuần này đã tồn tại trong Google Sheet.' });
         }
@@ -232,7 +239,8 @@ export default {
           return weeklyJson({ success: false, message: response.error || response.message || 'Không thể ghi báo cáo tuần.' }, 502);
         }
         const tabs = await readWeeklyTabs(spreadsheetId);
-        const tab = tabs.find(item => item.name.trim().toLowerCase() === 'trưởng nhóm xử lý');
+        const tab = tabs.find(item => item.name.trim().toLowerCase() === 'kd xử lý vi phạm checkout')
+          || tabs.find(item => item.name.trim().toLowerCase() === 'trưởng nhóm xử lý');
         if (!tab || String(response.sheetId) !== tab.gid) {
           throw new Error('Không thể xác minh tab báo cáo tuần sau khi ghi.');
         }
@@ -285,7 +293,7 @@ export default {
         }
         const response = await weeklyScriptPost(scriptUrl, {
           action: 'update_weekly_warning_record', spreadsheetId, recordCode,
-          sheetTitle: String(body.sheetTitle || 'Trưởng nhóm xử lý').trim(),
+          sheetTitle: String(body.sheetTitle || 'KD xử lý vi phạm CheckOut').trim(),
           weekCode: String(body.weekCode || '').trim(), patch,
           actor: String(body.actor || 'Trưởng nhóm / QLCL').trim().slice(0, 120),
         });
@@ -359,11 +367,12 @@ export default {
       const dateRange = `${weekDate(startIso)} - ${weekDate(endIso)}`;
       try {
         const tabs = await readWeeklyTabs(spreadsheetId);
-        const tab = tabs.find(t => t.name.trim().toLowerCase() === 'trưởng nhóm xử lý')
+        const tab = tabs.find(t => t.name.trim().toLowerCase() === 'kd xử lý vi phạm checkout')
+          || tabs.find(t => t.name.trim().toLowerCase() === 'trưởng nhóm xử lý')
           || tabs.find(t => t.name.includes(weekCode));
         if (!tab) return weeklyJson({ success: true, result: { spreadsheetFound: true,
           spreadsheetId, spreadsheetUrl, weekExists: false, weekCode,
-          sheetTitle: 'Trưởng nhóm xử lý', existingRowCount: 0, tabUrl: spreadsheetUrl } });
+          sheetTitle: 'KD xử lý vi phạm CheckOut', existingRowCount: 0, tabUrl: spreadsheetUrl } });
         const rows = await readWeeklyRows(spreadsheetId, tab.gid);
         const start = String(rows[0]?.[0] || '').trim() === 'Mã hồ sơ' ? 1 : 0;
         const matching = rows.slice(start).filter(row => {
@@ -380,6 +389,349 @@ export default {
           tabUrl: `${spreadsheetUrl}#gid=${tab.gid}` } });
       } catch (error) {
         return weeklyJson({ success: false, error: error instanceof Error ? error.message : 'Không thể kiểm tra hồ sơ tuần.' }, 502);
+      }
+    }
+
+    if (url.pathname === '/api/parent-feedback-sheet/check' && request.method === 'GET') {
+      const suppliedId = url.searchParams.get('spreadsheetId')?.trim();
+      const spreadsheetId = suppliedId && /^[a-zA-Z0-9_-]{10,120}$/.test(suppliedId)
+        ? suppliedId : WEEKLY_SHEET_ID;
+      const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+      const periodCode = (url.searchParams.get('periodCode')?.trim() || 'PF_ALL');
+      const periodLabel = (url.searchParams.get('periodLabel')?.trim() || '');
+      try {
+        const tabs = await readWeeklyTabs(spreadsheetId);
+        const tab = tabs.find(t => t.name.trim().toLowerCase() === 'xử lý phản hồi của phụ huynh');
+        if (!tab) {
+          return weeklyJson({
+            success: true,
+            result: {
+              spreadsheetFound: true,
+              spreadsheetId,
+              spreadsheetUrl,
+              periodExists: false,
+              periodCode,
+              sheetTitle: 'Xử lý Phản hồi của phụ huynh',
+              existingRowCount: 0,
+              tabUrl: spreadsheetUrl,
+            },
+          });
+        }
+        const rows = await readWeeklyRows(spreadsheetId, tab.gid);
+        const header0 = String(rows[0]?.[0] || '').trim();
+        const getPfWeekInMonth = (year: number, month1To12: number, day: number): number => {
+          const monthIdx = month1To12 - 1;
+          const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+          const buckets: number[][] = [];
+          let cur: number[] = [];
+          for (let d = 1; d <= daysInMonth; d++) {
+            const dt = new Date(year, monthIdx, d);
+            if (dt.getDay() === 1 && cur.length > 0) {
+              buckets.push(cur);
+              cur = [];
+            }
+            cur.push(d);
+          }
+          if (cur.length > 0) buckets.push(cur);
+          while (buckets.length > 4) {
+            if (buckets[0].length <= buckets[buckets.length - 1].length) {
+              const head = buckets.shift()!;
+              buckets[0] = head.concat(buckets[0]);
+            } else {
+              const tail = buckets.pop()!;
+              buckets[buckets.length - 1] = buckets[buckets.length - 1].concat(tail);
+            }
+          }
+          for (let i = 0; i < buckets.length; i++) {
+            if (buckets[i].includes(day)) return i + 1;
+          }
+          return day <= 7 ? 1 : day <= 14 ? 2 : day <= 21 ? 3 : 4;
+        };
+        const pfRowMatches = (rCode: string, rPer: string, rDate: string): boolean => {
+          if (periodCode === 'PF_ALL') return true;
+          const mMW = /^PF_(\d{4})-(\d{2})_W([1-4])$/.exec(periodCode);
+          if (mMW) {
+            const [, yyyy, mm, w] = mMW;
+            if (rCode.toLowerCase().startsWith(`Tuần ${w}_${mm}/${yyyy}_`.toLowerCase())) return true;
+            const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+            if (dm && dm[2].padStart(2, '0') === mm && dm[3] === yyyy) {
+              if (String(getPfWeekInMonth(Number(yyyy), Number(mm), Number(dm[1]))) === w) return true;
+            }
+            return periodLabel !== '' && rPer === periodLabel;
+          }
+          const mAW = /^PF_ALL_W([1-4])$/.exec(periodCode);
+          if (mAW) {
+            const w = mAW[1];
+            if (new RegExp(`^Tuần\\s*${w}_`, 'i').test(rCode)) return true;
+            const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+            if (dm && String(getPfWeekInMonth(Number(dm[3]), Number(dm[2]), Number(dm[1]))) === w) return true;
+            return periodLabel !== '' && rPer === periodLabel;
+          }
+          const mM = /^PF_(\d{4})-(\d{2})$/.exec(periodCode);
+          if (mM) {
+            const [, yyyy, mm] = mM;
+            if (rCode.startsWith(`${periodCode}__`)) return true;
+            if (new RegExp(`^Tuần\\s*\\d+_${mm}/${yyyy}_`, 'i').test(rCode)) return true;
+            const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+            if (dm && dm[2].padStart(2, '0') === mm && dm[3] === yyyy) return true;
+            if (rPer && rPer.includes(`Tháng ${mm}/${yyyy}`)) return true;
+            return periodLabel !== '' && rPer === periodLabel;
+          }
+          return rCode.startsWith(`${periodCode}__`) || (periodLabel !== '' && rPer === periodLabel);
+        };
+        let existingRowCount = 0;
+        if (header0 === 'Mã hồ sơ') {
+          existingRowCount = rows.slice(1).filter((r) => {
+            const code = String(r?.[0] || '').trim();
+            const rPeriod = String(r?.[1] || '').trim();
+            const rDate = String(r?.[2] || '').trim();
+            const student = String(r?.[3] || '').trim();
+            if (!code && !student) return false;
+            return pfRowMatches(code, rPeriod, rDate);
+          }).length;
+        } else if (header0 === 'Ngày') {
+          const dataRows = rows.slice(1).filter((r) => String(r?.[0] || '').trim() || String(r?.[1] || '').trim());
+          existingRowCount = dataRows.filter((r) => pfRowMatches('', '', String(r?.[0] || '').trim())).length;
+        }
+        return weeklyJson({
+          success: true,
+          result: {
+            spreadsheetFound: true,
+            spreadsheetId,
+            spreadsheetUrl,
+            periodExists: existingRowCount > 0,
+            periodCode,
+            sheetId: Number(tab.gid),
+            sheetTitle: tab.name,
+            existingRowCount,
+            tabUrl: `${spreadsheetUrl}#gid=${tab.gid}`,
+          },
+        });
+      } catch (error) {
+        return weeklyJson({
+          success: false,
+          error: error instanceof Error ? error.message : 'Không thể kiểm tra tab Xử lý Phản hồi của phụ huynh.',
+        }, 502);
+      }
+    }
+
+    if (url.pathname === '/api/parent-feedback-sheet/sync' && request.method === 'POST') {
+      try {
+        const body: any = await request.json();
+        const spreadsheetId = /^[a-zA-Z0-9_-]{10,120}$/.test(body?.spreadsheetId || '')
+          ? body.spreadsheetId : WEEKLY_SHEET_ID;
+        const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+        const targetSheetName =
+          (typeof body?.targetSheetName === 'string' && body.targetSheetName.trim()) ||
+          'Xử lý Phản hồi của phụ huynh';
+        const periodCode = String(body?.periodCode || 'PF_ALL').trim() || 'PF_ALL';
+        const periodLabel = String(body?.periodLabel || '').trim();
+        const mode = body?.mode === 'update' ? 'update' : 'create';
+        const sourceRows: any[] = Array.isArray(body?.sourceRows)
+          ? body.sourceRows
+          : (Array.isArray(body?.feedbackRows) ? body.feedbackRows : []);
+        if (!sourceRows.length || sourceRows.length > 500) {
+          return weeklyJson({
+            success: false,
+            spreadsheetId,
+            spreadsheetUrl,
+            message: 'Danh sách phản hồi cần đồng bộ không hợp lệ.',
+          }, 400);
+        }
+        let scriptUrl: string;
+        try {
+          scriptUrl = weeklyScriptUrl(body?.scriptUrl);
+        } catch (urlErr) {
+          return weeklyJson({
+            success: false,
+            needsScriptUpdate: true,
+            spreadsheetId,
+            spreadsheetUrl,
+            message: urlErr instanceof Error ? urlErr.message : 'URL Web App Apps Script không hợp lệ.',
+          }, 400);
+        }
+
+        const upstream = await fetch(scriptUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'sync_parent_feedback_handling',
+            spreadsheetId,
+            targetSheetName,
+            periodCode,
+            periodLabel,
+            mode,
+            sourceRows,
+          }),
+          signal: AbortSignal.timeout(45_000),
+        });
+        const respText = await upstream.text().catch(() => '');
+        let response: any = null;
+        try {
+          response = JSON.parse(respText);
+        } catch {
+          response = null;
+        }
+        if (!response) {
+          const lowerBody = respText.toLowerCase();
+          const isPermissionDenied =
+            upstream.status === 401 ||
+            upstream.status === 403 ||
+            lowerBody.includes('accounts.google.com') ||
+            lowerBody.includes('servicelogin') ||
+            lowerBody.includes('sign in');
+          return weeklyJson({
+            success: false,
+            needsScriptUpdate: true,
+            spreadsheetId,
+            spreadsheetUrl,
+            message: isPermissionDenied
+              ? 'Link Apps Script (/exec) vừa dán chưa mở quyền "Bất kỳ ai" (Anyone). Vui lòng vào Apps Script > Triển khai > Quản lý các mục đã triển khai > Chỉnh sửa > Ai có quyền truy cập: chọn "Bất kỳ ai" > Triển khai rồi thử lại.'
+              : `Apps Script trả về phản hồi không hợp lệ (HTTP ${upstream.status}).`,
+          });
+        }
+        if (response.parentFeedbackSupported !== true) {
+          if (response.status === 'error' || response.success === false) {
+            return weeklyJson({
+              success: false,
+              spreadsheetId,
+              spreadsheetUrl,
+              message: `Apps Script báo lỗi: ${response.error || response.message || 'Lỗi không xác định'}`,
+            }, 502);
+          }
+          const rawPreview = JSON.stringify(response).slice(0, 180);
+          return weeklyJson({
+            success: false,
+            needsScriptUpdate: true,
+            spreadsheetId,
+            spreadsheetUrl,
+            message:
+              `Link Apps Script vừa dán vẫn trả về phản hồi CŨ (${rawPreview}) — có thể do còn file "Mã.gs" cũ đè lên hoặc chưa chọn "Phiên bản mới". Khuyên dùng: mở https://script.new tạo script riêng (không đụng script cũ) rồi dán mã mới bên dưới!`,
+          });
+        }
+        if (Number(response.schemaVersion || 0) < 4) {
+          return weeklyJson({
+            success: false,
+            needsScriptUpdate: true,
+            spreadsheetId,
+            spreadsheetUrl,
+            message:
+              'Apps Script cần cập nhật bản mới (tạo 5 lựa chọn dropdown cho cột K "Phương án xử lý" và không tự điền nội dung). Vui lòng sao chép lại mã mới và triển khai "Phiên bản mới".',
+          });
+        }
+        if (response.alreadyExists) {
+          const exSheetId = Number(response.sheetId || 0);
+          return weeklyJson({
+            success: false,
+            alreadyExists: true,
+            spreadsheetId,
+            spreadsheetUrl,
+            sheetId: exSheetId,
+            sheetTitle: String(response.sheetTitle || targetSheetName),
+            existingRowCount: Number(response.existingRowCount || 0),
+            tabUrl: response.tabUrl || (exSheetId ? `${spreadsheetUrl}#gid=${exSheetId}` : spreadsheetUrl),
+            message: response.message || `Dữ liệu phản hồi kỳ này đã tồn tại trong tab "${targetSheetName}".`,
+          });
+        }
+        if (!response.success) {
+          return weeklyJson({
+            success: false,
+            spreadsheetId,
+            spreadsheetUrl,
+            message: response.error || response.message || 'Không thể đồng bộ phản hồi phụ huynh.',
+          }, 502);
+        }
+
+        const sheetIdNum = Number(response.sheetId || 0);
+        let verifiedCount = Number(response.totalRowsVerified || sourceRows.length);
+        if (sheetIdNum) {
+          const rows = await readWeeklyRows(spreadsheetId, String(sheetIdNum));
+          const start = String(rows[0]?.[0] || '').trim() === 'Mã hồ sơ' ? 1 : 0;
+          const getPfWeek = (year: number, month1To12: number, day: number): number => {
+            const monthIdx = month1To12 - 1;
+            const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+            const buckets: number[][] = [];
+            let cur: number[] = [];
+            for (let d = 1; d <= daysInMonth; d++) {
+              const dt = new Date(year, monthIdx, d);
+              if (dt.getDay() === 1 && cur.length > 0) { buckets.push(cur); cur = []; }
+              cur.push(d);
+            }
+            if (cur.length > 0) buckets.push(cur);
+            while (buckets.length > 4) {
+              if (buckets[0].length <= buckets[buckets.length - 1].length) {
+                buckets[0] = buckets.shift()!.concat(buckets[0]);
+              } else {
+                const tail = buckets.pop()!;
+                buckets[buckets.length - 1] = buckets[buckets.length - 1].concat(tail);
+              }
+            }
+            for (let i = 0; i < buckets.length; i++) if (buckets[i].includes(day)) return i + 1;
+            return day <= 7 ? 1 : day <= 14 ? 2 : day <= 21 ? 3 : 4;
+          };
+          const csvMatchedCount = rows.slice(start).filter((r) => {
+            const c = String(r?.[0] || '').trim();
+            const rp = String(r?.[1] || '').trim();
+            const rd = String(r?.[2] || '').trim();
+            const st = String(r?.[3] || '').trim();
+            if (!c && !st) return false;
+            if (periodCode === 'PF_ALL') return true;
+            const mMW = /^PF_(\d{4})-(\d{2})_W([1-4])$/.exec(periodCode);
+            if (mMW) {
+              if (c.toLowerCase().startsWith(`Tuần ${mMW[3]}_${mMW[2]}/${mMW[1]}_`.toLowerCase())) return true;
+              const dm = rd.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+              if (dm && dm[2].padStart(2, '0') === mMW[2] && dm[3] === mMW[1] &&
+                  String(getPfWeek(Number(mMW[1]), Number(mMW[2]), Number(dm[1]))) === mMW[3]) return true;
+              return periodLabel !== '' && rp === periodLabel;
+            }
+            const mAW = /^PF_ALL_W([1-4])$/.exec(periodCode);
+            if (mAW) {
+              if (new RegExp(`^Tuần\\s*${mAW[1]}_`, 'i').test(c)) return true;
+              const dm = rd.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+              if (dm && String(getPfWeek(Number(dm[3]), Number(dm[2]), Number(dm[1]))) === mAW[1]) return true;
+              return periodLabel !== '' && rp === periodLabel;
+            }
+            const mM = /^PF_(\d{4})-(\d{2})$/.exec(periodCode);
+            if (mM) {
+              if (c.startsWith(`${periodCode}__`) || new RegExp(`^Tuần\\s*\\d+_${mM[2]}/${mM[1]}_`, 'i').test(c)) return true;
+              const dm = rd.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+              if (dm && dm[2].padStart(2, '0') === mM[2] && dm[3] === mM[1]) return true;
+              if (rp && rp.includes(`Tháng ${mM[2]}/${mM[1]}`)) return true;
+              return periodLabel !== '' && rp === periodLabel;
+            }
+            return c.startsWith(`${periodCode}__`) || (periodLabel !== '' && rp === periodLabel);
+          }).length;
+          verifiedCount = Math.max(csvMatchedCount, Number(response.totalRowsVerified || 0));
+          if (sourceRows.length > 0 && verifiedCount < sourceRows.length) {
+            throw new Error('Đã gửi báo cáo nhưng chưa đọc lại đủ hồ sơ trong Sheet; vui lòng kiểm tra Sheet trước khi thử lại.');
+          }
+        }
+
+        return weeklyJson({
+          success: true,
+          mode,
+          spreadsheetId,
+          spreadsheetUrl,
+          tabUrl: sheetIdNum ? `${spreadsheetUrl}#gid=${sheetIdNum}` : spreadsheetUrl,
+          sheetId: sheetIdNum,
+          sheetTitle: String(response.sheetTitle || targetSheetName),
+          periodCode,
+          syncedAt: String(response.syncedAt || ''),
+          updatedCount: Number(response.updatedCount || 0),
+          addedCount: Number(response.addedCount || 0),
+          skippedCount: Number(response.skippedCount || 0),
+          totalRowsVerified: verifiedCount,
+          totalSheetRows: Number(response.totalSheetRows || verifiedCount),
+          editTriggerActive:
+            typeof response.editTriggerActive === 'boolean' ? response.editTriggerActive : undefined,
+          editTriggerError: response.editTriggerError ? String(response.editTriggerError) : undefined,
+          message: response.message || `Đã đồng bộ vào tab "${targetSheetName}".`,
+        });
+      } catch (error) {
+        return weeklyJson({
+          success: false,
+          message: error instanceof Error ? error.message : 'Không thể đồng bộ phản hồi phụ huynh.',
+        }, 502);
       }
     }
 

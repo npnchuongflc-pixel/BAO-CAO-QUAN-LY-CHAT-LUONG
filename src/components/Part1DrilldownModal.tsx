@@ -151,7 +151,7 @@ export const Part1DrilldownModal: React.FC<Part1DrilldownModalProps> = ({
 
     return {
       title: `Nhóm vấn đề: ${issue?.label ?? drilldown.categoryKey}`,
-      subtitle: `${formatNumber(rows.length)} nhận xét gốc (${issue ? `${issue.pctOfComments.toFixed(1).replace('.', ',')}%` : '0%'} số nhận xét góp ý) · Hiển thị nội dung gốc và cơ sở liên quan`,
+      subtitle: `${formatNumber(rows.length)} nhận xét gốc (${issue ? `${issue.pctOfComments.toFixed(1).replace('.', ',')}%` : '0%'} số góp ý sau lọc trùng phụ huynh) · Hiển thị nội dung gốc và cơ sở liên quan`,
       mode: 'reply' as const,
       rows,
       issueCategoriesMap: issueMap

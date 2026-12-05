@@ -92,8 +92,18 @@ function formatCellDate(val) {
 
 function doPost(e) {
   try {
-    var payload = JSON.parse(e.postData.contents);
+    var payload = JSON.parse((e && e.postData && e.postData.contents) || "{}");
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (payload && payload.spreadsheetId && (!ss || ss.getId() !== String(payload.spreadsheetId).trim())) {
+      try {
+        ss = SpreadsheetApp.openById(String(payload.spreadsheetId).trim());
+      } catch (openErr) {}
+    }
+    if (!ss) {
+      try {
+        ss = SpreadsheetApp.openById("1003lfdUh6S_Tkg5H4qChw7KrziAon1uvgkoFMj9FK0E");
+      } catch (openDefaultErr) {}
+    }
     var action = payload.action || "";
 
     // =========================================================================
@@ -117,6 +127,21 @@ function doPost(e) {
 
     if (action === "update_weekly_warning_record") {
       return handleUpdateWeeklyWarningRecord_(ss, payload);
+    }
+
+    if (action === "parent_feedback_ping") {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        parentFeedbackSupported: true,
+        schemaVersion: PARENT_FEEDBACK_SCHEMA_VERSION_,
+        spreadsheetId: ss.getId(),
+        spreadsheetName: ss.getName(),
+        targetSheetName: PARENT_FEEDBACK_SHEET_NAME_
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === "sync_parent_feedback_handling") {
+      return handleSyncParentFeedbackHandling_(ss, payload);
     }
 
     // =========================================================================
@@ -727,7 +752,10 @@ function onEdit(e) {
     var range = e.range;
     var sheet = range.getSheet();
     if (!sheet) return;
-    if (sheet.getName().trim().toLowerCase() !== TEAM_LEADER_SHEET_NAME_.toLowerCase()) return;
+    var sheetNameLower = sheet.getName().replace(/\\s+/g, " ").trim().toLowerCase();
+    var isTeamLeaderSheet = (sheetNameLower === TEAM_LEADER_SHEET_NAME_.toLowerCase() || sheetNameLower === "trưởng nhóm xử lý");
+    var isParentFeedbackSheet = (sheetNameLower === PARENT_FEEDBACK_SHEET_NAME_.toLowerCase());
+    if (!isTeamLeaderSheet && !isParentFeedbackSheet) return;
 
     var startRow = range.getRow();
     var numRows = range.getNumRows();
@@ -735,20 +763,65 @@ function onEdit(e) {
     var endCol = startCol + range.getNumColumns() - 1;
 
     if (startRow + numRows - 1 < 2) return;
-    var touchedHandled = (startCol <= 11 && endCol >= 11);
-    var touchedMethodOrNote = (startCol <= 13 && endCol >= 12);
-    var touchedQlcl = (startCol <= 16 && endCol >= 16);
-    if (!touchedHandled && !touchedMethodOrNote && !touchedQlcl) return;
-
-    var effectiveStartRow = Math.max(2, startRow);
-    var effectiveNumRows = (startRow + numRows - 1) - effectiveStartRow + 1;
-    if (effectiveNumRows <= 0) return;
 
     var nowTs = Utilities.formatDate(new Date(), "Asia/Ho_Chi_Minh", "dd/MM/yyyy HH:mm:ss");
     var editorLabel = "";
     try {
       editorLabel = String((e.user && e.user.getEmail && e.user.getEmail()) || Session.getActiveUser().getEmail() || "").trim();
     } catch (uErr) {}
+
+    var effectiveStartRow = Math.max(2, startRow);
+    var effectiveNumRows = (startRow + numRows - 1) - effectiveStartRow + 1;
+    if (effectiveNumRows <= 0) return;
+
+    if (isParentFeedbackSheet) {
+      var pfTouchedHandled = (startCol <= 10 && endCol >= 10);
+      var pfTouchedMethodOrNote = (startCol <= 12 && endCol >= 11);
+      var pfTouchedQlcl = (startCol <= 15 && endCol >= 15);
+      if (!pfTouchedHandled && !pfTouchedMethodOrNote && !pfTouchedQlcl) return;
+
+      var pfRowsData = sheet.getRange(effectiveStartRow, 1, effectiveNumRows, 17).getValues();
+      for (var p = 0; p < pfRowsData.length; p++) {
+        var pr = pfRowsData[p];
+        if (!isRealParentFeedbackRow_(pr)) continue;
+        var pfTargetRow = effectiveStartRow + p;
+
+        var pfHandled = parseBoolCell_(pr[9]);   // Cột J (10): Đã tiếp nhận / duyệt
+        var pfQlcl = parseBoolCell_(pr[14]);     // Cột O (15): QLCL xác nhận
+        if (effectiveNumRows === 1 && startCol === endCol && e.value !== undefined) {
+          if (startCol === 10) pfHandled = parseBoolCell_(e.value);
+          if (startCol === 15) pfQlcl = parseBoolCell_(e.value);
+        }
+        var pfCurUpdatedBy = String(pr[13] || "").trim();
+
+        var pfNextStatus = "Chưa xử lý";
+        if (pfQlcl) {
+          pfNextStatus = "Đã đóng";
+        } else if (pfHandled) {
+          pfNextStatus = "Chờ QLCL xác nhận";
+        }
+        sheet.getRange(pfTargetRow, 16).setValue(pfNextStatus);
+
+        if ((pfTouchedHandled && pfHandled) || (pfTouchedQlcl && pfQlcl)) {
+          sheet.getRange(pfTargetRow, 13)
+            .setValue(nowTs)
+            .setNumberFormat("@")
+            .setHorizontalAlignment("center");
+          if (editorLabel && !pfCurUpdatedBy) {
+            sheet.getRange(pfTargetRow, 14).setValue(editorLabel);
+          }
+        } else if (pfTouchedHandled && !pfHandled && !pfQlcl) {
+          sheet.getRange(pfTargetRow, 13).setValue("");
+        }
+      }
+      SpreadsheetApp.flush();
+      return;
+    }
+
+    var touchedHandled = (startCol <= 11 && endCol >= 11);
+    var touchedMethodOrNote = (startCol <= 13 && endCol >= 12);
+    var touchedQlcl = (startCol <= 16 && endCol >= 16);
+    if (!touchedHandled && !touchedMethodOrNote && !touchedQlcl) return;
 
     var rowsData = sheet.getRange(effectiveStartRow, 1, effectiveNumRows, 18).getValues();
     for (var i = 0; i < rowsData.length; i++) {
@@ -789,10 +862,10 @@ function onEdit(e) {
 }
 
 // =============================================================================
-// HELPER XỬ LÝ SHEET "Trưởng nhóm xử lý" (v8: Auto timestamp onEdit khi tick duyệt)
+// HELPER XỬ LÝ SHEET "KD xử lý vi phạm CheckOut" (v8: Auto timestamp onEdit khi tick duyệt)
 // =============================================================================
 var WEEKLY_SCHEMA_VERSION_ = 8;
-var TEAM_LEADER_SHEET_NAME_ = "Trưởng nhóm xử lý";
+var TEAM_LEADER_SHEET_NAME_ = "KD xử lý vi phạm CheckOut";
 
 var WEEKLY_HEADERS_ = [
   "Mã hồ sơ",                       // 1  A
@@ -852,7 +925,8 @@ function findTeamLeaderProcessingSheet_(ss, preferredTitle) {
     }
   }
   for (var j = 0; j < sheets.length; j++) {
-    if (sheets[j].getName().trim().toLowerCase() === TEAM_LEADER_SHEET_NAME_.toLowerCase()) {
+    var nameLower = sheets[j].getName().trim().toLowerCase();
+    if (nameLower === TEAM_LEADER_SHEET_NAME_.toLowerCase() || nameLower === "trưởng nhóm xử lý") {
       return sheets[j];
     }
   }
@@ -1581,7 +1655,7 @@ function handleUpdateWeeklyWarningRecord_(ss, payload) {
       success: false,
       weeklySupported: true,
       schemaVersion: WEEKLY_SCHEMA_VERSION_,
-      error: "Không tìm thấy sheet 'Trưởng nhóm xử lý' trên Google Sheet."
+      error: "Không tìm thấy sheet '" + TEAM_LEADER_SHEET_NAME_ + "' trên Google Sheet."
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -1593,7 +1667,7 @@ function handleUpdateWeeklyWarningRecord_(ss, payload) {
       success: false,
       weeklySupported: true,
       schemaVersion: WEEKLY_SCHEMA_VERSION_,
-      error: "Sheet 'Trưởng nhóm xử lý' chưa có dữ liệu."
+      error: "Sheet '" + targetSheet.getName().trim() + "' chưa có dữ liệu."
     })).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -1690,6 +1764,1169 @@ function handleUpdateWeeklyWarningRecord_(ss, payload) {
     status: nextStatus
   })).setMimeType(ContentService.MimeType.JSON);
 }
+
+// =============================================================================
+// 5. ĐỒNG BỘ XỬ LÝ PHẢN HỒI PHỤ HUYNH (Sheet "Xử lý Phản hồi của phụ huynh" - v2)
+// =============================================================================
+var PARENT_FEEDBACK_SCHEMA_VERSION_ = 4;
+var PARENT_FEEDBACK_SHEET_NAME_ = "Xử lý Phản hồi của phụ huynh";
+var PARENT_FEEDBACK_DEPTS_ = [
+  "Trưởng Nhóm Vẽ",
+  "Trưởng Nhóm Cờ",
+  "PKD",
+  "CSKH",
+  "Giám Sát"
+];
+var PARENT_FEEDBACK_SOLUTIONS_ = [
+  "Trao đổi, nhắc nhở qua ZALO",
+  "Trao đổi trực tiếp với phụ huynh",
+  "Đào tạo lại",
+  "Họp online 1-1",
+  "Họp offline 1-1"
+];
+function isLegacyAutoPfPlan_(val) {
+  var s = String(val || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  return s === "đạt tiêu chuẩn" ||
+    s === "pkd tiếp nhận" ||
+    s === "trưởng nhóm cờ tiếp nhận" ||
+    s === "trưởng nhóm vẽ tiếp nhận" ||
+    s === "trao đổi nhắc nhở qua zalo" ||
+    s === "trao đổi trực tiếp";
+}
+
+var PARENT_FEEDBACK_HEADERS_ = [
+  "Mã hồ sơ",               // 1  A
+  "Kỳ báo cáo",             // 2  B
+  "Ngày",                   // 3  C
+  "Học viên",               // 4  D
+  "Cơ sở",                  // 5  E
+  "Môn",                    // 6  F
+  "Rating",                 // 7  G
+  "Nội dung phản hồi",      // 8  H
+  "Bộ phận phụ trách",      // 9  I (Dropdown)
+  "Đã tiếp nhận / duyệt",   // 10 J (Checkbox ô vuông)
+  "Phương án xử lý",        // 11 K
+  "Ghi chú",                // 12 L
+  "Thời gian cập nhật",     // 13 M
+  "Người cập nhật",         // 14 N
+  "QLCL xác nhận",          // 15 O (Checkbox ô vuông)
+  "Trạng thái xử lý",       // 16 P
+  "Lịch sử đồng bộ"         // 17 Q
+];
+
+var PARENT_FEEDBACK_COL_WIDTHS_ = [
+  205, // A: Mã hồ sơ
+  130, // B: Kỳ báo cáo
+  105, // C: Ngày
+  195, // D: Học viên
+  135, // E: Cơ sở
+  85,  // F: Môn
+  85,  // G: Rating
+  420, // H: Nội dung phản hồi
+  165, // I: Bộ phận phụ trách
+  145, // J: Đã tiếp nhận / duyệt
+  220, // K: Phương án xử lý
+  220, // L: Ghi chú
+  165, // M: Thời gian cập nhật
+  170, // N: Người cập nhật
+  130, // O: QLCL xác nhận
+  175, // P: Trạng thái xử lý
+  220  // Q: Lịch sử đồng bộ
+];
+
+function findParentFeedbackSheet_(ss, preferredTitle) {
+  var targetTrimmed = String(preferredTitle || PARENT_FEEDBACK_SHEET_NAME_).trim().toLowerCase();
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    if (sheets[i].getName().trim().toLowerCase() === targetTrimmed) {
+      return sheets[i];
+    }
+  }
+  return null;
+}
+
+function defaultDeptForSubject_(subjectVal) {
+  var s = normStr(subjectVal);
+  if (s.indexOf("cờ") !== -1) return "Trưởng Nhóm Cờ";
+  if (s.indexOf("vẽ") !== -1) return "Trưởng Nhóm Vẽ";
+  return "PKD";
+}
+
+function isRealParentFeedbackRow_(row) {
+  if (!row) return false;
+  var code = String(row[0] || "").trim();
+  var student = String(row[3] || "").trim();
+  var facility = String(row[4] || "").trim();
+  var detail = String(row[7] || "").trim();
+  if (!code && !student && !facility && !detail) return false;
+  return Boolean(code || student || detail);
+}
+
+function padParentFeedback17Cols_(row) {
+  var out = [];
+  for (var c = 0; c < 17; c++) {
+    out.push(row[c] !== undefined ? row[c] : "");
+  }
+  if (out[2] instanceof Date) out[2] = formatCellDate(out[2]);
+  out[9] = parseBoolCell_(out[9]);
+  out[14] = parseBoolCell_(out[14]);
+  return out;
+}
+
+function buildParentFeedbackContentKey_(dateVal, student, facility, subject, rating, detail) {
+  return [
+    normStr(dateVal),
+    normStr(student),
+    normStr(facility),
+    normStr(subject),
+    normStr(rating),
+    normStr(detail)
+  ].join("|");
+}
+
+function applyParentFeedbackFormatting_(sheet, lockSourceCols, actualDataCount) {
+  sheet.setFrozenRows(1);
+  sheet.getRange(1, 1, 1, 17).setValues([PARENT_FEEDBACK_HEADERS_]);
+  var headerRange = sheet.getRange(1, 1, 1, 17);
+  headerRange
+    .setFontWeight("bold")
+    .setFontColor("#ffffff")
+    .setBackground("#0f2942")
+    .setVerticalAlignment("middle")
+    .setHorizontalAlignment("center")
+    .setWrap(true);
+  sheet.setRowHeight(1, 38);
+
+  for (var c = 0; c < PARENT_FEEDBACK_COL_WIDTHS_.length; c++) {
+    sheet.setColumnWidth(c + 1, PARENT_FEEDBACK_COL_WIDTHS_[c]);
+  }
+
+  var dataCount = Math.max(0, Number(actualDataCount || 0));
+  if (dataCount > 0) {
+    var bodyRange = sheet.getRange(2, 1, dataCount, 17);
+    bodyRange.setVerticalAlignment("middle");
+    sheet.getRange(2, 1, dataCount, 2).setNumberFormat("@");
+    sheet.getRange(2, 3, dataCount, 1).setNumberFormat("@").setHorizontalAlignment("center");
+    sheet.getRange(2, 4, dataCount, 1).setFontWeight("bold").setWrap(true);
+    sheet.getRange(2, 5, dataCount, 3).setHorizontalAlignment("center").setWrap(true);
+    sheet.getRange(2, 8, dataCount, 1).setWrap(true);
+    sheet.getRange(2, 9, dataCount, 1).setHorizontalAlignment("center");
+    sheet.getRange(2, 10, dataCount, 1).insertCheckboxes().setHorizontalAlignment("center");
+    sheet.getRange(2, 11, dataCount, 2).setWrap(true);
+    sheet.getRange(2, 13, dataCount, 1).setNumberFormat("@").setHorizontalAlignment("center");
+    sheet.getRange(2, 15, dataCount, 1).insertCheckboxes().setHorizontalAlignment("center");
+    sheet.getRange(2, 16, dataCount, 1).setFontWeight("bold").setHorizontalAlignment("center");
+    sheet.getRange(2, 17, dataCount, 1).setWrap(true);
+
+    var deptRule = SpreadsheetApp.newDataValidation()
+      .requireValueInList(PARENT_FEEDBACK_DEPTS_, true)
+      .setAllowInvalid(true)
+      .build();
+    sheet.getRange(2, 9, dataCount, 1).setDataValidation(deptRule);
+
+    var solRule = SpreadsheetApp.newDataValidation()
+      .requireValueInList(PARENT_FEEDBACK_SOLUTIONS_, true)
+      .setAllowInvalid(true)
+      .build();
+    sheet.getRange(2, 11, dataCount, 1).setDataValidation(solRule).setHorizontalAlignment("center").setWrap(true);
+  }
+
+  var clearFromRow = 2 + dataCount;
+  var lastSheetRow = sheet.getLastRow();
+  if (clearFromRow <= lastSheetRow) {
+    var trailingCount = lastSheetRow - clearFromRow + 1;
+    var trailingRange = sheet.getRange(clearFromRow, 1, trailingCount, 17);
+    trailingRange.clearContent();
+    trailingRange.clearDataValidations();
+    try {
+      trailingRange.setBorder(false, false, false, false, false, false);
+    } catch (bErr) {}
+  }
+
+  try {
+    sheet.getRange(1, 1, 1 + dataCount, 17).setBorder(true, true, true, true, true, true, "#cbd5e1", SpreadsheetApp.BorderStyle.SOLID);
+  } catch (bAllErr) {}
+
+  if (lockSourceCols) {
+    try {
+      var existingProt = sheet.getProtections(SpreadsheetApp.ProtectionType.RANGE);
+      for (var p = 0; p < existingProt.length; p++) {
+        existingProt[p].remove();
+      }
+      var pSrc = sheet.getRange("A:H").protect().setDescription("Khóa dữ liệu phản hồi gốc từ báo cáo ZALO OA");
+      pSrc.setWarningOnly(true);
+      var pSys = sheet.getRange("O:Q").protect().setDescription("Khóa xác nhận QLCL & trạng thái hệ thống");
+      pSys.setWarningOnly(true);
+    } catch (pErr) {}
+  }
+}
+
+function migrateLegacyParentFeedbackIfNeeded_(sheet, nowTs) {
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 1) {
+    applyParentFeedbackFormatting_(sheet, true, 0);
+    return false;
+  }
+  var colCount = Math.max(6, sheet.getLastColumn());
+  var headerRow = sheet.getRange(1, 1, 1, Math.min(17, colCount)).getValues()[0];
+  var h0 = String(headerRow[0] || "").trim();
+  var h1 = String(headerRow[1] || "").trim();
+
+  if (h0 === PARENT_FEEDBACK_HEADERS_[0] && h1 === PARENT_FEEDBACK_HEADERS_[1]) {
+    return false;
+  }
+
+  var isLegacy6 = (h0 === "Ngày" && h1 === "Học viên");
+  var isLegacy5 = (h0 === "Học viên" && h1 === "Cơ sở");
+  if (!isLegacy6 && !isLegacy5) {
+    applyParentFeedbackFormatting_(sheet, true, Math.max(0, lastRow - 1));
+    return false;
+  }
+
+  var migrated = [];
+  if (lastRow > 1) {
+    var oldRows = sheet.getRange(2, 1, lastRow - 1, isLegacy6 ? 6 : 5).getValues();
+    for (var i = 0; i < oldRows.length; i++) {
+      var r = oldRows[i];
+      var dVal = isLegacy6 ? (r[0] instanceof Date ? formatCellDate(r[0]) : String(r[0] || "").trim()) : "";
+      var sVal = String(r[isLegacy6 ? 1 : 0] || "").trim();
+      var fVal = String(r[isLegacy6 ? 2 : 1] || "").trim();
+      var subVal = String(r[isLegacy6 ? 3 : 2] || "").trim();
+      var rateVal = String(r[isLegacy6 ? 4 : 3] || "").trim();
+      var detVal = String(r[isLegacy6 ? 5 : 4] || "").trim();
+      if (!dVal && !sVal && !fVal && !detVal) continue;
+
+      var inferredPeriod = "PF_LEGACY";
+      var inferredPeriodLabel = "";
+      var dm = dVal.match(/^\\d{2}\\/(\\d{2})\\/(\\d{4})$/);
+      if (dm) {
+        inferredPeriod = "PF_" + dm[2] + "-" + dm[1];
+        inferredPeriodLabel = "Tháng " + dm[1] + "/" + dm[2];
+      }
+      var legacyCode = inferredPeriod + "__LEGACY_" + (i + 1);
+      migrated.push([
+        legacyCode,
+        inferredPeriodLabel,
+        dVal,
+        sVal,
+        fVal,
+        subVal,
+        rateVal,
+        detVal,
+        defaultDeptForSubject_(subVal),
+        false,
+        "",
+        "",
+        "",
+        "",
+        false,
+        "Chưa xử lý",
+        "Chuyển đổi sang định dạng 17 cột lúc " + nowTs
+      ]);
+    }
+  }
+
+  var maxClear = sheet.getLastRow();
+  if (maxClear >= 1) {
+    var allRng = sheet.getRange(1, 1, maxClear, Math.max(17, colCount));
+    allRng.clearContent();
+    allRng.clearDataValidations();
+  }
+  if (migrated.length > 0) {
+    sheet.getRange(2, 1, migrated.length, 17).setValues(migrated);
+  }
+  applyParentFeedbackFormatting_(sheet, true, migrated.length);
+  SpreadsheetApp.flush();
+  return true;
+}
+
+function handleSyncParentFeedbackHandling_(ss, payload) {
+  try {
+  if (!ss) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      parentFeedbackSupported: true,
+      schemaVersion: PARENT_FEEDBACK_SCHEMA_VERSION_,
+      error: "Apps Script chưa mở được Google Sheet đích. Vui lòng triển khai trong file Google Sheet 'Xử lý vi phạm'."
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+  var targetSheetName = String(payload.targetSheetName || PARENT_FEEDBACK_SHEET_NAME_).trim();
+  var periodCode = String(payload.periodCode || "PF_ALL").trim();
+  var periodLabel = String(payload.periodLabel || "").trim();
+  var mode = String(payload.mode || "create");
+  var rawRows = Array.isArray(payload.sourceRows)
+    ? payload.sourceRows
+    : (Array.isArray(payload.feedbackRows) ? payload.feedbackRows : []);
+  var nowTs = Utilities.formatDate(new Date(), "Asia/Ho_Chi_Minh", "dd/MM/yyyy HH:mm:ss");
+
+  var targetSheet = findParentFeedbackSheet_(ss, targetSheetName);
+  if (!targetSheet) {
+    targetSheet = ss.insertSheet(targetSheetName);
+    applyParentFeedbackFormatting_(targetSheet, true, 0);
+  } else {
+    migrateLegacyParentFeedbackIfNeeded_(targetSheet, nowTs);
+  }
+
+function parseParentFeedbackDateMs_(val) {
+  if (!val) return 9999999999999;
+  if (Object.prototype.toString.call(val) === "[object Date]" || val instanceof Date) {
+    var t = val.getTime();
+    return isNaN(t) ? 9999999999999 : t;
+  }
+  var s = String(val).trim();
+  if (!s) return 9999999999999;
+  var mDmy = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})/);
+  if (mDmy) {
+    return new Date(parseInt(mDmy[3], 10), parseInt(mDmy[2], 10) - 1, parseInt(mDmy[1], 10)).getTime();
+  }
+  var mYmd = s.match(/^(\\d{4})[\\/-](\\d{1,2})[\\/-](\\d{1,2})/);
+  if (mYmd) {
+    return new Date(parseInt(mYmd[1], 10), parseInt(mYmd[2], 10) - 1, parseInt(mYmd[3], 10)).getTime();
+  }
+  return 9999999999999;
+}
+
+function getParentFeedbackWeekInMonth_(yyyy, mm, dd) {
+  var daysInMonth = new Date(yyyy, mm, 0).getDate();
+  var buckets = [];
+  var cur = [];
+  for (var d = 1; d <= daysInMonth; d++) {
+    var dt = new Date(yyyy, mm - 1, d);
+    if (dt.getDay() === 1 && cur.length > 0) {
+      buckets.push(cur);
+      cur = [];
+    }
+    cur.push(d);
+  }
+  if (cur.length > 0) buckets.push(cur);
+  while (buckets.length > 4) {
+    if (buckets[0].length <= buckets[buckets.length - 1].length) {
+      buckets[1] = buckets[0].concat(buckets[1]);
+      buckets.shift();
+    } else {
+      var tail = buckets.pop();
+      buckets[buckets.length - 1] = buckets[buckets.length - 1].concat(tail);
+    }
+  }
+  for (var b = 0; b < buckets.length; b++) {
+    if (buckets[b].indexOf(dd) !== -1) return b + 1;
+  }
+  return dd <= 7 ? 1 : (dd <= 14 ? 2 : (dd <= 21 ? 3 : 4));
+}
+
+function parentFeedbackRowBelongs_(code, rPeriod, rDateVal, periodCode, periodLabel) {
+  var pCode = String(periodCode || "PF_ALL").trim();
+  if (pCode === "PF_ALL") return true;
+  var c = String(code || "").trim();
+  var rp = String(rPeriod || "").trim();
+  var rd = (rDateVal instanceof Date) ? formatCellDate(rDateVal) : String(rDateVal || "").trim();
+
+  var mMW = /^PF_(\\d{4})-(\\d{2})_W([1-4])$/.exec(pCode);
+  if (mMW) {
+    var yyyy = mMW[1], mm = mMW[2], w = mMW[3];
+    if (c.toLowerCase().indexOf(("Tuần " + w + "_" + mm + "/" + yyyy + "_").toLowerCase()) === 0) return true;
+    var dm = rd.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
+    if (dm && ("0" + dm[2]).slice(-2) === mm && dm[3] === yyyy) {
+      if (String(getParentFeedbackWeekInMonth_(parseInt(yyyy, 10), parseInt(mm, 10), parseInt(dm[1], 10))) === w) return true;
+    }
+    return Boolean(periodLabel && rp === periodLabel);
+  }
+
+  var mAW = /^PF_ALL_W([1-4])$/.exec(pCode);
+  if (mAW) {
+    var wAll = mAW[1];
+    if (new RegExp("^Tuần\\\\s*" + wAll + "_", "i").test(c)) return true;
+    var dmA = rd.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
+    if (dmA) {
+      if (String(getParentFeedbackWeekInMonth_(parseInt(dmA[3], 10), parseInt(dmA[2], 10), parseInt(dmA[1], 10))) === wAll) return true;
+    }
+    return Boolean(periodLabel && rp === periodLabel);
+  }
+
+  var mM = /^PF_(\\d{4})-(\\d{2})$/.exec(pCode);
+  if (mM) {
+    var yM = mM[1], mStr = mM[2];
+    if (c.indexOf(pCode + "__") === 0) return true;
+    if (new RegExp("^Tuần\\\\s*\\\\d+_" + mStr + "/" + yM + "_", "i").test(c)) return true;
+    var dmM = rd.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
+    if (dmM && ("0" + dmM[2]).slice(-2) === mStr && dmM[3] === yM) return true;
+    if (rp && rp.indexOf("Tháng " + mStr + "/" + yM) !== -1) return true;
+    return Boolean(periodLabel && rp === periodLabel);
+  }
+
+  return (c.indexOf(pCode + "__") === 0) || Boolean(periodLabel && rp === periodLabel);
+}
+
+  var lastRow = targetSheet.getLastRow();
+  var periodPrefix = periodCode + "__";
+
+  var otherPeriodRows = [];
+  var thisPeriodRows = [];
+  var existingByCode = {};
+  var existingByContent = {};
+
+  if (lastRow > 1) {
+    var existingValues = targetSheet.getRange(2, 1, lastRow - 1, 17).getValues();
+    for (var i = 0; i < existingValues.length; i++) {
+      var rawRow = existingValues[i];
+      if (!isRealParentFeedbackRow_(rawRow)) continue;
+      var padded = padParentFeedback17Cols_(rawRow);
+      var code = String(padded[0] || "").trim();
+      var rPeriod = String(padded[1] || "").trim();
+
+      var belongsToPeriod = parentFeedbackRowBelongs_(code, rPeriod, padded[2], periodCode, periodLabel);
+
+      if (belongsToPeriod) {
+        var idx = thisPeriodRows.length;
+        thisPeriodRows.push(padded);
+        if (code) {
+          if (!existingByCode.hasOwnProperty(code)) existingByCode[code] = [];
+          existingByCode[code].push({ idx: idx, values: padded });
+        }
+        var cKey = buildParentFeedbackContentKey_(padded[2], padded[3], padded[4], padded[5], padded[6], padded[7]);
+        if (!existingByContent.hasOwnProperty(cKey)) {
+          existingByContent[cKey] = [];
+        }
+        existingByContent[cKey].push({ idx: idx, values: padded });
+      } else {
+        otherPeriodRows.push(padded);
+      }
+    }
+  }
+
+  if (mode !== "update" && thisPeriodRows.length > 0) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      parentFeedbackSupported: true,
+      schemaVersion: PARENT_FEEDBACK_SCHEMA_VERSION_,
+      alreadyExists: true,
+      sheetId: targetSheet.getSheetId(),
+      sheetTitle: targetSheet.getName(),
+      existingRowCount: thisPeriodRows.length,
+      tabUrl: "https://docs.google.com/spreadsheets/d/" + ss.getId() + "/edit#gid=" + targetSheet.getSheetId(),
+      message: "Dữ liệu phản hồi kỳ '" + (periodLabel || periodCode) + "' đã tồn tại trong tab '" + targetSheet.getName().trim() + "'."
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  var matchedIdxSet = {};
+  var mergedThisPeriodRows = [];
+  var updatedCount = 0;
+  var addedCount = 0;
+
+  for (var s = 0; s < rawRows.length; s++) {
+    var src = rawRows[s] || {};
+    var rCode = String(src.recordCode || "").trim();
+    var rPeriodLabel = String(src.periodLabel || periodLabel || "").trim();
+    var dateVal = String(src.date || "").trim();
+    var studentVal = String(src.student || "").trim();
+    var facilityVal = String(src.facility || "").trim();
+    var subjectVal = String(src.subject || "").trim();
+    var ratingVal = String(src.rating || "").trim();
+    var detailVal = String(src.detail || "").trim();
+    var deptVal = String(src.departmentName || defaultDeptForSubject_(subjectVal)).trim();
+    var planVal = String(src.solutionPlan || "").trim();
+    var initStatusVal = String(src.initialStatus || "Chưa xử lý").trim();
+
+    if (!rCode) {
+      rCode = periodPrefix + "ROW_" + (s + 1);
+    }
+
+    var ex = null;
+    var inKey = buildParentFeedbackContentKey_(dateVal, studentVal, facilityVal, subjectVal, ratingVal, detailVal);
+    var candidates = existingByContent[inKey] || [];
+    for (var ci = 0; ci < candidates.length; ci++) {
+      if (!matchedIdxSet[candidates[ci].idx]) {
+        ex = candidates[ci];
+        break;
+      }
+    }
+    if (!ex) {
+      var codeCands = existingByCode[rCode] || [];
+      for (var cci = 0; cci < codeCands.length; cci++) {
+        if (!matchedIdxSet[codeCands[cci].idx]) {
+          ex = codeCands[cci];
+          break;
+        }
+      }
+    }
+
+    if (ex) {
+      matchedIdxSet[ex.idx] = true;
+      var oldV = ex.values;
+      var oldDept = String(oldV[8] || "").trim() || deptVal;
+      var oldHandled = parseBoolCell_(oldV[9]);
+      var oldPlan = isLegacyAutoPfPlan_(oldV[10]) ? "" : String(oldV[10] || "").trim();
+      var oldNotes = oldV[11] || "";
+      var oldUpdatedAt = String(oldV[12] || "").trim();
+      var oldUpdatedBy = oldV[13] || "";
+      var oldQlcl = parseBoolCell_(oldV[14]);
+      var oldStatus = String(oldV[15] || "").trim();
+      if ((oldHandled || oldQlcl) && !oldUpdatedAt) {
+        oldUpdatedAt = nowTs;
+      }
+
+      var nextStatus = oldQlcl
+        ? "Đã đóng"
+        : oldHandled
+        ? "Chờ QLCL xác nhận"
+        : (oldStatus || initStatusVal || "Chưa xử lý");
+
+      mergedThisPeriodRows.push([
+        rCode,
+        rPeriodLabel,
+        dateVal,
+        studentVal,
+        facilityVal,
+        subjectVal,
+        ratingVal,
+        detailVal,
+        oldDept,
+        oldHandled,
+        oldPlan,
+        oldNotes,
+        oldUpdatedAt,
+        oldUpdatedBy,
+        oldQlcl,
+        nextStatus,
+        "Cập nhật lại lúc " + nowTs
+      ]);
+      updatedCount += 1;
+    } else {
+      mergedThisPeriodRows.push([
+        rCode,
+        rPeriodLabel,
+        dateVal,
+        studentVal,
+        facilityVal,
+        subjectVal,
+        ratingVal,
+        detailVal,
+        deptVal,
+        false,
+        "",
+        "",
+        "",
+        "",
+        false,
+        initStatusVal || "Chưa xử lý",
+        "Tạo từ báo cáo ZALO lúc " + nowTs
+      ]);
+      addedCount += 1;
+    }
+  }
+
+  for (var wIdx = 0; wIdx < thisPeriodRows.length; wIdx++) {
+    if (!matchedIdxSet[wIdx]) {
+      var unm = thisPeriodRows[wIdx];
+      if (isLegacyAutoPfPlan_(unm[10])) unm[10] = "";
+      if ((parseBoolCell_(unm[9]) || parseBoolCell_(unm[14])) && !String(unm[12] || "").trim()) {
+        unm[12] = nowTs;
+      }
+      mergedThisPeriodRows.push(unm);
+    }
+  }
+
+  for (var oIdx = 0; oIdx < otherPeriodRows.length; oIdx++) {
+    var oth = otherPeriodRows[oIdx];
+    if (isLegacyAutoPfPlan_(oth[10])) oth[10] = "";
+    if ((parseBoolCell_(oth[9]) || parseBoolCell_(oth[14])) && !String(oth[12] || "").trim()) {
+      oth[12] = nowTs;
+      if (parseBoolCell_(oth[14])) {
+        oth[15] = "Đã đóng";
+      } else if (parseBoolCell_(oth[9]) && (!oth[15] || String(oth[15]).trim() === "Chưa xử lý")) {
+        oth[15] = "Chờ QLCL xác nhận";
+      }
+    }
+  }
+
+  var finalAllRows = otherPeriodRows.concat(mergedThisPeriodRows);
+  var decoratedRows = finalAllRows.map(function(row, origIdx) {
+    return { row: row, ts: parseParentFeedbackDateMs_(row[2]), origIdx: origIdx };
+  });
+  decoratedRows.sort(function(a, b) {
+    return (a.ts - b.ts) || (a.origIdx - b.origIdx);
+  });
+  finalAllRows = decoratedRows.map(function(x) { return x.row; });
+
+  var maxClearRows = targetSheet.getLastRow();
+  if (maxClearRows >= 2) {
+    var clearRng = targetSheet.getRange(2, 1, maxClearRows - 1, 17);
+    clearRng.clearContent();
+    clearRng.clearDataValidations();
+    try {
+      clearRng.setBorder(false, false, false, false, false, false);
+    } catch (cErr) {}
+  }
+
+  if (finalAllRows.length > 0) {
+    targetSheet.getRange(2, 1, finalAllRows.length, 17).setValues(finalAllRows);
+  }
+  applyParentFeedbackFormatting_(targetSheet, true, finalAllRows.length);
+  SpreadsheetApp.flush();
+
+  return ContentService.createTextOutput(JSON.stringify({
+    success: true,
+    parentFeedbackSupported: true,
+    schemaVersion: PARENT_FEEDBACK_SCHEMA_VERSION_,
+    editTriggerActive: true,
+    spreadsheetId: ss.getId(),
+    spreadsheetName: ss.getName(),
+    sheetId: targetSheet.getSheetId(),
+    sheetTitle: targetSheet.getName(),
+    periodCode: periodCode,
+    syncedAt: nowTs,
+    updatedCount: updatedCount,
+    addedCount: addedCount,
+    skippedCount: 0,
+    totalRowsVerified: mergedThisPeriodRows.length,
+    totalSheetRows: finalAllRows.length,
+    tabUrl: "https://docs.google.com/spreadsheets/d/" + ss.getId() + "/edit#gid=" + targetSheet.getSheetId(),
+    message: mode === "create"
+      ? ("Đã ghi thành công " + addedCount + " phản hồi vào tab '" + targetSheet.getName() + "'.")
+      : ("Đã cập nhật tab '" + targetSheet.getName() + "' lúc " + nowTs + ": " + updatedCount + " dòng cập nhật, " + addedCount + " dòng thêm mới.")
+  })).setMimeType(ContentService.MimeType.JSON);
+  } catch (pfErr) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      parentFeedbackSupported: true,
+      schemaVersion: PARENT_FEEDBACK_SCHEMA_VERSION_,
+      error: "Lỗi thực thi Apps Script: " + pfErr.toString()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
 `;
 
+export const PARENT_FEEDBACK_STANDALONE_APPS_SCRIPT = `// =============================================================================
+// APPS SCRIPT RIÊNG CHO TAB "Xử lý Phản hồi của phụ huynh" (FILE "Xử lý vi phạm")
+// Tạo dự án mới tại https://script.new để không đụng/mất script cũ!
+// =============================================================================
+var PF_SCHEMA_VERSION_ = 4;
+var PF_DEFAULT_SPREADSHEET_ID_ = "1003lfdUh6S_Tkg5H4qChw7KrziAon1uvgkoFMj9FK0E";
+var PF_DEFAULT_SHEET_NAME_ = "Xử lý Phản hồi của phụ huynh";
+var PF_DEPTS_ = ["Trưởng Nhóm Vẽ", "Trưởng Nhóm Cờ", "PKD", "CSKH", "Giám Sát"];
+var PF_SOLUTIONS_ = [
+  "Trao đổi, nhắc nhở qua ZALO",
+  "Trao đổi trực tiếp với phụ huynh",
+  "Đào tạo lại",
+  "Họp online 1-1",
+  "Họp offline 1-1"
+];
+function pfIsLegacyAutoPlan_(v) {
+  var s = String(v || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  return s === "đạt tiêu chuẩn" || s === "pkd tiếp nhận" || s === "trưởng nhóm cờ tiếp nhận" || s === "trưởng nhóm vẽ tiếp nhận" || s === "trao đổi nhắc nhở qua zalo" || s === "trao đổi trực tiếp";
+}
+var PF_HEADERS_ = [
+  "Mã hồ sơ", "Kỳ báo cáo", "Ngày", "Học viên", "Cơ sở", "Môn", "Rating",
+  "Nội dung phản hồi", "Bộ phận phụ trách", "Đã tiếp nhận / duyệt",
+  "Phương án xử lý", "Ghi chú", "Thời gian cập nhật", "Người cập nhật",
+  "QLCL xác nhận", "Trạng thái xử lý", "Lịch sử đồng bộ"
+];
+var PF_COL_WIDTHS_ = [205, 145, 105, 195, 135, 85, 85, 420, 165, 145, 220, 220, 165, 170, 130, 175, 220];
 
+function doGet(e) {
+  return ContentService.createTextOutput(JSON.stringify({
+    status: "ok",
+    parentFeedbackSupported: true,
+    schemaVersion: PF_SCHEMA_VERSION_,
+    message: "Web App Đồng bộ Phản hồi Phụ huynh (17 cột) đang hoạt động!"
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+function pfNormStr_(v) {
+  if (v === null || v === undefined) return "";
+  return String(v).replace(/\\s+/g, " ").trim().toLowerCase();
+}
+
+function pfFormatDate_(v) {
+  if (!v) return "";
+  if (Object.prototype.toString.call(v) === "[object Date]" || v instanceof Date) {
+    return Utilities.formatDate(v, "Asia/Ho_Chi_Minh", "dd/MM/yyyy");
+  }
+  var s = String(v).trim();
+  var m1 = s.match(/^(\\d{4})[\\/-](\\d{1,2})[\\/-](\\d{1,2})/);
+  if (m1) return ("0" + m1[3]).slice(-2) + "/" + ("0" + m1[2]).slice(-2) + "/" + m1[1];
+  var m2 = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})/);
+  if (m2) return ("0" + m2[1]).slice(-2) + "/" + ("0" + m2[2]).slice(-2) + "/" + m2[3];
+  return s;
+}
+
+function pfParseDateMs_(v) {
+  if (!v) return 9999999999999;
+  if (Object.prototype.toString.call(v) === "[object Date]" || v instanceof Date) {
+    var t = v.getTime();
+    return isNaN(t) ? 9999999999999 : t;
+  }
+  var s = String(v).trim();
+  if (!s) return 9999999999999;
+  var mD = s.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})/);
+  if (mD) return new Date(parseInt(mD[3], 10), parseInt(mD[2], 10) - 1, parseInt(mD[1], 10)).getTime();
+  var mY = s.match(/^(\\d{4})[\\/-](\\d{1,2})[\\/-](\\d{1,2})/);
+  if (mY) return new Date(parseInt(mY[1], 10), parseInt(mY[2], 10) - 1, parseInt(mY[3], 10)).getTime();
+  return 9999999999999;
+}
+
+function pfGetWeekInMonth_(yyyy, mm, dd) {
+  var daysInMonth = new Date(yyyy, mm, 0).getDate();
+  var buckets = [];
+  var cur = [];
+  for (var d = 1; d <= daysInMonth; d++) {
+    var dt = new Date(yyyy, mm - 1, d);
+    if (dt.getDay() === 1 && cur.length > 0) {
+      buckets.push(cur);
+      cur = [];
+    }
+    cur.push(d);
+  }
+  if (cur.length > 0) buckets.push(cur);
+  while (buckets.length > 4) {
+    if (buckets[0].length <= buckets[buckets.length - 1].length) {
+      buckets[1] = buckets[0].concat(buckets[1]);
+      buckets.shift();
+    } else {
+      var tail = buckets.pop();
+      buckets[buckets.length - 1] = buckets[buckets.length - 1].concat(tail);
+    }
+  }
+  for (var b = 0; b < buckets.length; b++) {
+    if (buckets[b].indexOf(dd) !== -1) return b + 1;
+  }
+  return dd <= 7 ? 1 : (dd <= 14 ? 2 : (dd <= 21 ? 3 : 4));
+}
+
+function pfRowBelongs_(code, rPer, rDateVal, periodCode, periodLabel) {
+  var pCode = String(periodCode || "PF_ALL").trim();
+  if (pCode === "PF_ALL") return true;
+  var c = String(code || "").trim();
+  var rp = String(rPer || "").trim();
+  var rd = (rDateVal instanceof Date) ? pfFormatDate_(rDateVal) : String(rDateVal || "").trim();
+
+  var mMW = /^PF_(\\d{4})-(\\d{2})_W([1-4])$/.exec(pCode);
+  if (mMW) {
+    var yyyy = mMW[1], mm = mMW[2], w = mMW[3];
+    if (c.toLowerCase().indexOf(("Tuần " + w + "_" + mm + "/" + yyyy + "_").toLowerCase()) === 0) return true;
+    var dm = rd.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
+    if (dm && ("0" + dm[2]).slice(-2) === mm && dm[3] === yyyy) {
+      if (String(pfGetWeekInMonth_(parseInt(yyyy, 10), parseInt(mm, 10), parseInt(dm[1], 10))) === w) return true;
+    }
+    return Boolean(periodLabel && rp === periodLabel);
+  }
+  var mAW = /^PF_ALL_W([1-4])$/.exec(pCode);
+  if (mAW) {
+    var wAll = mAW[1];
+    if (new RegExp("^Tuần\\\\s*" + wAll + "_", "i").test(c)) return true;
+    var dmA = rd.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
+    if (dmA) {
+      if (String(pfGetWeekInMonth_(parseInt(dmA[3], 10), parseInt(dmA[2], 10), parseInt(dmA[1], 10))) === wAll) return true;
+    }
+    return Boolean(periodLabel && rp === periodLabel);
+  }
+  var mM = /^PF_(\\d{4})-(\\d{2})$/.exec(pCode);
+  if (mM) {
+    var yM = mM[1], mStr = mM[2];
+    if (c.indexOf(pCode + "__") === 0) return true;
+    if (new RegExp("^Tuần\\\\s*\\\\d+_" + mStr + "/" + yM + "_", "i").test(c)) return true;
+    var dmM = rd.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
+    if (dmM && ("0" + dmM[2]).slice(-2) === mStr && dmM[3] === yM) return true;
+    if (rp && rp.indexOf("Tháng " + mStr + "/" + yM) !== -1) return true;
+    return Boolean(periodLabel && rp === periodLabel);
+  }
+  return (c.indexOf(pCode + "__") === 0) || Boolean(periodLabel && rp === periodLabel);
+}
+
+function pfParseBool_(v) {
+  if (v === true) return true;
+  if (v === false || v === null || v === undefined) return false;
+  var s = String(v).trim().toLowerCase();
+  return s === "true" || s === "yes" || s === "1" || s === "✓" || s === "x";
+}
+
+function pfDefaultDept_(subjectVal) {
+  var s = pfNormStr_(subjectVal);
+  if (s.indexOf("cờ") !== -1) return "Trưởng Nhóm Cờ";
+  if (s.indexOf("vẽ") !== -1) return "Trưởng Nhóm Vẽ";
+  return "PKD";
+}
+
+function pfContentKey_(d, st, fac, sub, rate, det) {
+  return [pfNormStr_(d), pfNormStr_(st), pfNormStr_(fac), pfNormStr_(sub), pfNormStr_(rate), pfNormStr_(det)].join("|");
+}
+
+function pfFindSheet_(ss, name) {
+  var target = pfNormStr_(name || PF_DEFAULT_SHEET_NAME_);
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    if (pfNormStr_(sheets[i].getName()) === target) return sheets[i];
+  }
+  return null;
+}
+
+// Tự động điền ngày/giờ vào cột M (13) "Thời gian cập nhật" khi tick ô cột J (10) "Đã tiếp nhận / duyệt" hoặc cột O (15)
+function onParentFeedbackSheetEdit(e) {
+  try {
+    if (!e || !e.range) return;
+    var range = e.range;
+    var sheet = range.getSheet();
+    if (!sheet) return;
+    if (pfNormStr_(sheet.getName()) !== pfNormStr_(PF_DEFAULT_SHEET_NAME_)) return;
+
+    var startRow = range.getRow();
+    var numRows = range.getNumRows();
+    var startCol = range.getColumn();
+    var endCol = startCol + range.getNumColumns() - 1;
+    if (startRow + numRows - 1 < 2) return;
+
+    var touchedHandled = (startCol <= 10 && endCol >= 10);
+    var touchedMethodOrNote = (startCol <= 12 && endCol >= 11);
+    var touchedQlcl = (startCol <= 15 && endCol >= 15);
+    if (!touchedHandled && !touchedMethodOrNote && !touchedQlcl) return;
+
+    var effStart = Math.max(2, startRow);
+    var effCount = (startRow + numRows - 1) - effStart + 1;
+    if (effCount <= 0) return;
+
+    var nowTs = Utilities.formatDate(new Date(), "Asia/Ho_Chi_Minh", "dd/MM/yyyy HH:mm:ss");
+    var editorEmail = "";
+    try {
+      editorEmail = String((e.user && e.user.getEmail && e.user.getEmail()) || Session.getActiveUser().getEmail() || "").trim();
+    } catch (uErr) {}
+
+    var rowsData = sheet.getRange(effStart, 1, effCount, 17).getValues();
+    for (var i = 0; i < rowsData.length; i++) {
+      var r = rowsData[i];
+      if (!String(r[0] || "").trim() && !String(r[3] || "").trim() && !String(r[7] || "").trim()) continue;
+      var targetRow = effStart + i;
+      var isHandled = pfParseBool_(r[9]);
+      var isQlcl = pfParseBool_(r[14]);
+      if (effCount === 1 && startCol === endCol && e.value !== undefined) {
+        if (startCol === 10) isHandled = pfParseBool_(e.value);
+        if (startCol === 15) isQlcl = pfParseBool_(e.value);
+      }
+      var curUpdater = String(r[13] || "").trim();
+
+      var nextStatus = isQlcl ? "Đã đóng" : (isHandled ? "Chờ QLCL xác nhận" : "Chưa xử lý");
+      sheet.getRange(targetRow, 16).setValue(nextStatus);
+
+      if ((touchedHandled && isHandled) || (touchedQlcl && isQlcl)) {
+        sheet.getRange(targetRow, 13).setValue(nowTs).setNumberFormat("@").setHorizontalAlignment("center");
+        if (editorEmail && !curUpdater) {
+          sheet.getRange(targetRow, 14).setValue(editorEmail);
+        }
+      } else if (touchedHandled && !isHandled && !isQlcl) {
+        sheet.getRange(targetRow, 13).setValue("");
+      }
+    }
+    SpreadsheetApp.flush();
+  } catch (err) {}
+}
+
+function onEdit(e) {
+  onParentFeedbackSheetEdit(e);
+}
+
+function pfEnsureEditTrigger_(ss) {
+  try {
+    var targetSsId = ss.getId();
+    var triggers = ScriptApp.getProjectTriggers();
+    for (var i = 0; i < triggers.length; i++) {
+      if (triggers[i].getHandlerFunction() === "onParentFeedbackSheetEdit") {
+        return { active: true, error: "" };
+      }
+    }
+    ScriptApp.newTrigger("onParentFeedbackSheetEdit")
+      .forSpreadsheet(targetSsId)
+      .onEdit()
+      .create();
+    return { active: true, error: "" };
+  } catch (tErr) {
+    return { active: false, error: tErr ? String(tErr) : "Không tạo được trình kích hoạt onEdit" };
+  }
+}
+
+function caiDatTuDongGhiThoiGian() {
+  var ss = SpreadsheetApp.openById(PF_DEFAULT_SPREADSHEET_ID_);
+  var res = pfEnsureEditTrigger_(ss);
+  Logger.log("caiDatTuDongGhiThoiGian: " + JSON.stringify(res));
+  return res;
+}
+
+function pfFormatSheet_(sheet, dataCount) {
+  sheet.setFrozenRows(1);
+  sheet.getRange(1, 1, 1, 17).setValues([PF_HEADERS_]);
+  sheet.getRange(1, 1, 1, 17)
+    .setFontWeight("bold").setFontColor("#ffffff").setBackground("#0f2942")
+    .setVerticalAlignment("middle").setHorizontalAlignment("center").setWrap(true);
+  sheet.setRowHeight(1, 38);
+  for (var c = 0; c < PF_COL_WIDTHS_.length; c++) {
+    sheet.setColumnWidth(c + 1, PF_COL_WIDTHS_[c]);
+  }
+  var count = Math.max(0, Number(dataCount || 0));
+  if (count > 0) {
+    sheet.getRange(2, 1, count, 17).setVerticalAlignment("middle");
+    sheet.getRange(2, 1, count, 2).setNumberFormat("@");
+    sheet.getRange(2, 3, count, 1).setNumberFormat("@").setHorizontalAlignment("center");
+    sheet.getRange(2, 4, count, 1).setFontWeight("bold").setWrap(true);
+    sheet.getRange(2, 5, count, 3).setHorizontalAlignment("center").setWrap(true);
+    sheet.getRange(2, 8, count, 1).setWrap(true);
+    sheet.getRange(2, 9, count, 1).setHorizontalAlignment("center");
+    sheet.getRange(2, 10, count, 1).insertCheckboxes().setHorizontalAlignment("center");
+    sheet.getRange(2, 11, count, 2).setWrap(true);
+    sheet.getRange(2, 13, count, 1).setNumberFormat("@").setHorizontalAlignment("center");
+    sheet.getRange(2, 15, count, 1).insertCheckboxes().setHorizontalAlignment("center");
+    sheet.getRange(2, 16, count, 1).setFontWeight("bold").setHorizontalAlignment("center");
+    sheet.getRange(2, 17, count, 1).setWrap(true);
+    var deptRule = SpreadsheetApp.newDataValidation().requireValueInList(PF_DEPTS_, true).setAllowInvalid(true).build();
+    sheet.getRange(2, 9, count, 1).setDataValidation(deptRule);
+    var solRule = SpreadsheetApp.newDataValidation().requireValueInList(PF_SOLUTIONS_, true).setAllowInvalid(true).build();
+    sheet.getRange(2, 11, count, 1).setDataValidation(solRule).setHorizontalAlignment("center").setWrap(true);
+  }
+  var clearFrom = 2 + count;
+  var lastRow = sheet.getLastRow();
+  if (clearFrom <= lastRow) {
+    var tr = sheet.getRange(clearFrom, 1, lastRow - clearFrom + 1, 17);
+    tr.clearContent();
+    tr.clearDataValidations();
+    try { tr.setBorder(false, false, false, false, false, false); } catch (e) {}
+  }
+  try {
+    sheet.getRange(1, 1, 1 + count, 17).setBorder(true, true, true, true, true, true, "#cbd5e1", SpreadsheetApp.BorderStyle.SOLID);
+  } catch (e) {}
+}
+
+function doPost(e) {
+  try {
+    var payload = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+    var ssId = String(payload.spreadsheetId || PF_DEFAULT_SPREADSHEET_ID_).trim();
+    var ss = null;
+    try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e0) {}
+    if (!ss || (ssId && ss.getId() !== ssId)) {
+      ss = SpreadsheetApp.openById(ssId || PF_DEFAULT_SPREADSHEET_ID_);
+    }
+
+    var action = String(payload.action || "");
+    if (action === "parent_feedback_ping") {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        parentFeedbackSupported: true,
+        schemaVersion: PF_SCHEMA_VERSION_,
+        spreadsheetId: ss.getId(),
+        spreadsheetName: ss.getName()
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var trigInfo = pfEnsureEditTrigger_(ss);
+
+    var targetSheetName = String(payload.targetSheetName || PF_DEFAULT_SHEET_NAME_).trim();
+    var periodCode = String(payload.periodCode || "PF_ALL").trim();
+    var periodLabel = String(payload.periodLabel || "").trim();
+    var mode = String(payload.mode || "create");
+    var rawRows = Array.isArray(payload.sourceRows) ? payload.sourceRows : [];
+    var nowTs = Utilities.formatDate(new Date(), "Asia/Ho_Chi_Minh", "dd/MM/yyyy HH:mm:ss");
+
+    var sheet = pfFindSheet_(ss, targetSheetName);
+    if (!sheet) {
+      sheet = ss.insertSheet(targetSheetName);
+      pfFormatSheet_(sheet, 0);
+    } else {
+      var lr = sheet.getLastRow();
+      if (lr >= 1) {
+        var hdr = sheet.getRange(1, 1, 1, Math.min(17, Math.max(6, sheet.getLastColumn()))).getValues()[0];
+        var h0 = String(hdr[0] || "").trim();
+        var h1 = String(hdr[1] || "").trim();
+        var isLeg6 = (h0 === "Ngày" && h1 === "Học viên");
+        var isLeg5 = (h0 === "Học viên" && h1 === "Cơ sở");
+        if (isLeg6 || isLeg5) {
+          var mig = [];
+          if (lr > 1) {
+            var oldData = sheet.getRange(2, 1, lr - 1, isLeg6 ? 6 : 5).getValues();
+            for (var mi = 0; mi < oldData.length; mi++) {
+              var orow = oldData[mi];
+              var dv = isLeg6 ? pfFormatDate_(orow[0]) : "";
+              var sv = String(orow[isLeg6 ? 1 : 0] || "").trim();
+              var fv = String(orow[isLeg6 ? 2 : 1] || "").trim();
+              var subv = String(orow[isLeg6 ? 3 : 2] || "").trim();
+              var rv = String(orow[isLeg6 ? 4 : 3] || "").trim();
+              var detv = String(orow[isLeg6 ? 5 : 4] || "").trim();
+              if (!dv && !sv && !fv && !detv) continue;
+              var infCode = "Tuần 1_" + (fv || "Chưa rõ cơ sở");
+              var infL = "";
+              var dm = dv.match(/^(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})$/);
+              if (dm) {
+                var wN = pfGetWeekInMonth_(parseInt(dm[3], 10), parseInt(dm[2], 10), parseInt(dm[1], 10));
+                var mmP = ("0" + dm[2]).slice(-2);
+                infCode = "Tuần " + wN + "_" + mmP + "/" + dm[3] + "_" + (fv || "Chưa rõ cơ sở");
+                infL = "Tuần " + wN + " - Tháng " + mmP + "/" + dm[3];
+              }
+              mig.push([infCode, infL, dv, sv, fv, subv, rv, detv, pfDefaultDept_(subv), false, "", "", "", "", false, "Chưa xử lý", "Chuyển đổi 17 cột lúc " + nowTs]);
+            }
+          }
+          sheet.getRange(1, 1, lr, Math.max(17, sheet.getLastColumn())).clearContent().clearDataValidations();
+          if (mig.length > 0) sheet.getRange(2, 1, mig.length, 17).setValues(mig);
+          pfFormatSheet_(sheet, mig.length);
+          SpreadsheetApp.flush();
+        }
+      }
+    }
+
+    var lastRow = sheet.getLastRow();
+    var otherRows = [];
+    var thisRows = [];
+    var byCode = {};
+    var byContent = {};
+
+    if (lastRow > 1) {
+      var exVals = sheet.getRange(2, 1, lastRow - 1, 17).getValues();
+      for (var i = 0; i < exVals.length; i++) {
+        var r = exVals[i];
+        var pad = [];
+        for (var c = 0; c < 17; c++) pad.push(r[c] !== undefined ? r[c] : "");
+        if (!String(pad[0] || "").trim() && !String(pad[3] || "").trim() && !String(pad[7] || "").trim()) continue;
+        if (pad[2] instanceof Date) pad[2] = pfFormatDate_(pad[2]);
+        pad[9] = pfParseBool_(pad[9]);
+        pad[14] = pfParseBool_(pad[14]);
+        var code = String(pad[0] || "").trim();
+        var rPer = String(pad[1] || "").trim();
+        if (pfRowBelongs_(code, rPer, pad[2], periodCode, periodLabel)) {
+          var idx = thisRows.length;
+          thisRows.push(pad);
+          if (code) {
+            if (!byCode.hasOwnProperty(code)) byCode[code] = [];
+            byCode[code].push({ idx: idx, values: pad });
+          }
+          var ck = pfContentKey_(pad[2], pad[3], pad[4], pad[5], pad[6], pad[7]);
+          if (!byContent.hasOwnProperty(ck)) byContent[ck] = [];
+          byContent[ck].push({ idx: idx, values: pad });
+        } else {
+          otherRows.push(pad);
+        }
+      }
+    }
+
+    if (mode !== "update" && thisRows.length > 0) {
+      return ContentService.createTextOutput(JSON.stringify({
+        success: false,
+        parentFeedbackSupported: true,
+        schemaVersion: PF_SCHEMA_VERSION_,
+        alreadyExists: true,
+        sheetId: sheet.getSheetId(),
+        sheetTitle: sheet.getName(),
+        existingRowCount: thisRows.length,
+        tabUrl: "https://docs.google.com/spreadsheets/d/" + ss.getId() + "/edit#gid=" + sheet.getSheetId(),
+        message: "Dữ liệu phản hồi kỳ '" + (periodLabel || periodCode) + "' đã tồn tại trong tab '" + sheet.getName() + "'."
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var matched = {};
+    var merged = [];
+    var updatedCount = 0;
+    var addedCount = 0;
+    for (var s = 0; s < rawRows.length; s++) {
+      var src = rawRows[s] || {};
+      var rc = String(src.recordCode || ("Tuần 1_" + (src.facility || "CS"))).trim();
+      var rpl = String(src.periodLabel || periodLabel || "").trim();
+      var dv = String(src.date || "").trim();
+      var sv = String(src.student || "").trim();
+      var fv = String(src.facility || "").trim();
+      var subv = String(src.subject || "").trim();
+      var rv = String(src.rating || "").trim();
+      var detv = String(src.detail || "").trim();
+      var depv = String(src.departmentName || pfDefaultDept_(subv)).trim();
+      var plv = String(src.solutionPlan || "").trim();
+      var ist = String(src.initialStatus || "Chưa xử lý").trim();
+
+      var ex = null;
+      var cands = byContent[pfContentKey_(dv, sv, fv, subv, rv, detv)] || [];
+      for (var ci = 0; ci < cands.length; ci++) {
+        if (!matched[cands[ci].idx]) { ex = cands[ci]; break; }
+      }
+      if (!ex) {
+        var cCands = byCode[rc] || [];
+        for (var cci = 0; cci < cCands.length; cci++) {
+          if (!matched[cCands[cci].idx]) { ex = cCands[cci]; break; }
+        }
+      }
+      if (ex) {
+        matched[ex.idx] = true;
+        var ov = ex.values;
+        var oHand = pfParseBool_(ov[9]);
+        var oQlcl = pfParseBool_(ov[14]);
+        var oPlan = pfIsLegacyAutoPlan_(ov[10]) ? "" : String(ov[10] || "").trim();
+        var oTime = String(ov[12] || "").trim();
+        if ((oHand || oQlcl) && !oTime) oTime = nowTs;
+        var nSt = oQlcl ? "Đã đóng" : (oHand ? "Chờ QLCL xác nhận" : (String(ov[15] || "").trim() || ist || "Chưa xử lý"));
+        merged.push([rc, rpl, dv, sv, fv, subv, rv, detv, String(ov[8] || "").trim() || depv, oHand, oPlan, ov[11] || "", oTime, ov[13] || "", oQlcl, nSt, "Cập nhật lại lúc " + nowTs]);
+        updatedCount++;
+      } else {
+        merged.push([rc, rpl, dv, sv, fv, subv, rv, detv, depv, false, "", "", "", "", false, ist || "Chưa xử lý", "Tạo từ báo cáo ZALO lúc " + nowTs]);
+        addedCount++;
+      }
+    }
+    for (var wi = 0; wi < thisRows.length; wi++) {
+      if (!matched[wi]) {
+        var unw = thisRows[wi];
+        if (pfIsLegacyAutoPlan_(unw[10])) unw[10] = "";
+        if ((pfParseBool_(unw[9]) || pfParseBool_(unw[14])) && !String(unw[12] || "").trim()) unw[12] = nowTs;
+        merged.push(unw);
+      }
+    }
+    for (var oi = 0; oi < otherRows.length; oi++) {
+      var othRow = otherRows[oi];
+      if (pfIsLegacyAutoPlan_(othRow[10])) othRow[10] = "";
+      if ((pfParseBool_(othRow[9]) || pfParseBool_(othRow[14])) && !String(othRow[12] || "").trim()) {
+        othRow[12] = nowTs;
+        if (pfParseBool_(othRow[14])) othRow[15] = "Đã đóng";
+        else if (pfParseBool_(othRow[9]) && (!othRow[15] || String(othRow[15]).trim() === "Chưa xử lý")) othRow[15] = "Chờ QLCL xác nhận";
+      }
+    }
+
+    var finalRows = otherRows.concat(merged);
+    var decRows = finalRows.map(function(row, origIdx) {
+      return { row: row, ts: pfParseDateMs_(row[2]), origIdx: origIdx };
+    });
+    decRows.sort(function(a, b) {
+      return (a.ts - b.ts) || (a.origIdx - b.origIdx);
+    });
+    finalRows = decRows.map(function(x) { return x.row; });
+
+    if (sheet.getLastRow() >= 2) {
+      var cr = sheet.getRange(2, 1, sheet.getLastRow() - 1, 17);
+      cr.clearContent().clearDataValidations();
+      try { cr.setBorder(false, false, false, false, false, false); } catch (e) {}
+    }
+    if (finalRows.length > 0) {
+      sheet.getRange(2, 1, finalRows.length, 17).setValues(finalRows);
+    }
+    pfFormatSheet_(sheet, finalRows.length);
+    SpreadsheetApp.flush();
+
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      parentFeedbackSupported: true,
+      schemaVersion: PF_SCHEMA_VERSION_,
+      editTriggerActive: trigInfo.active,
+      editTriggerError: trigInfo.error,
+      spreadsheetId: ss.getId(),
+      spreadsheetName: ss.getName(),
+      sheetId: sheet.getSheetId(),
+      sheetTitle: sheet.getName(),
+      periodCode: periodCode,
+      syncedAt: nowTs,
+      updatedCount: updatedCount,
+      addedCount: addedCount,
+      skippedCount: 0,
+      totalRowsVerified: merged.length,
+      totalSheetRows: finalRows.length,
+      tabUrl: "https://docs.google.com/spreadsheets/d/" + ss.getId() + "/edit#gid=" + sheet.getSheetId(),
+      message: mode === "create"
+        ? ("Đã ghi thành công " + addedCount + " phản hồi vào tab '" + sheet.getName() + "'.")
+        : ("Đã cập nhật tab '" + sheet.getName() + "' lúc " + nowTs + ": " + updatedCount + " dòng cập nhật, " + addedCount + " dòng thêm mới.")
+    })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({
+      success: false,
+      parentFeedbackSupported: true,
+      schemaVersion: PF_SCHEMA_VERSION_,
+      error: "Lỗi thực thi Apps Script: " + err.toString()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+`;

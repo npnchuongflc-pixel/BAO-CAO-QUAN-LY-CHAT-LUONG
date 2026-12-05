@@ -103,6 +103,7 @@ export type Part1KpiId =
   | 'attention';
 
 export type ImprovementCategoryKey =
+  | 'student_safety'
   | 'teacher_pedagogy'
   | 'learning_progress'
   | 'curriculum'
@@ -161,6 +162,7 @@ export interface Part1Metrics {
   end: Date;
   prevStart: Date;
   prevEnd: Date;
+  isAllTime?: boolean;
   waitWindowDays: number;
   kpiTargetRate: number;
   hasAnyScopeData: boolean;
@@ -231,6 +233,10 @@ export interface Part1Metrics {
   monthlyQualityTrend: MonthlyQualityPoint[];
   paretoIssues: ParetoIssueItem[];
   uniqueFeedbackAnalyzedCount: number;
+  rawFeedbackAnalyzedCount: number;
+  duplicateFeedbackFilteredCount: number;
+  uniqueReplyCount: number;
+  duplicateReplyCount: number;
   totalIssueMentions: number;
 }
 

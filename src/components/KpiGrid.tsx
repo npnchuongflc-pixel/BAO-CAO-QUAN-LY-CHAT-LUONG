@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Part1KpiId, Part1Metrics } from '../types';
 import { BRAND_COLORS } from '../services/zaloPart1Service';
-import { formatDate, formatNumber, formatPercent, formatRating } from '../services/sheetService';
+import { formatNumber, formatPercent, formatRating } from '../services/sheetService';
 import {
   MessageSquare,
   Percent,
@@ -30,7 +30,7 @@ interface KpiItemConfig {
   label: string;
   mainValue: string;
   isEmptyData: boolean;
-  subText: string;
+  subText?: string;
   secondarySubText?: string;
   secondaryColor?: string;
   benchmarkText?: string;
@@ -198,7 +198,7 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ metrics, onSelectKpi }) => {
       subText:
         kpis.avgRating == null
           ? 'Chưa có đánh giá sao hợp lệ'
-          : `Thang 5 sao · ${formatNumber(kpis.replyCount)} đánh giá hợp lệ`,
+          : undefined,
       secondarySubText:
         kpis.avgRating == null
           ? undefined
@@ -276,26 +276,11 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ metrics, onSelectKpi }) => {
   ];
 
   return (
-    <section className="mx-[var(--page-gutter)] mb-5" aria-label="Phần 1 - Chỉ số tổng quan">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-2 mb-3">
-        <div>
-          <span className="block text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#1B5EA6]">
-            PHẦN 1 – CHỈ SỐ TỔNG QUAN
-          </span>
-          <h2 className="text-xl sm:text-2xl font-extrabold text-[#1A3A5C] tracking-tight mt-0.5">
-            Chỉ số vận hành &amp; hài lòng khách hàng Zalo OA
-          </h2>
-        </div>
-
-        <div className="text-xs font-semibold text-[#526B82] tabular-nums">
-          Kỳ báo cáo: <strong className="text-[#1A3A5C]">{formatDate(metrics.start)}</strong> –{' '}
-          <strong className="text-[#1A3A5C]">{formatDate(metrics.end)}</strong>
-          <span className="mx-2 text-[#DCE6ED]">|</span>
-          So sánh kỳ trước:{' '}
-          <strong className="text-[#1A3A5C]">
-            {formatDate(metrics.prevStart)} – {formatDate(metrics.prevEnd)}
-          </strong>
-        </div>
+    <section aria-label="Phần 1 - Chỉ số tổng quan">
+      <div className="mb-3">
+        <span className="block text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#1B5EA6]">
+          PHẦN 1 – CHỈ SỐ TỔNG QUAN
+        </span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -392,13 +377,15 @@ export const KpiGrid: React.FC<KpiGridProps> = ({ metrics, onSelectKpi }) => {
                 </div>
 
                 {/* Supporting Subtext */}
-                <p className="mt-1.5 text-[11.5px] font-semibold text-[#334E68] leading-snug tabular-nums">
-                  {card.subText}
-                </p>
+                {card.subText && (
+                  <p className="mt-1.5 text-[11.5px] font-semibold text-[#334E68] leading-snug tabular-nums">
+                    {card.subText}
+                  </p>
+                )}
 
                 {card.secondarySubText && (
                   <p
-                    className={`mt-0.5 text-[11px] leading-snug tabular-nums ${
+                    className={`${card.subText ? 'mt-0.5' : 'mt-1.5'} text-[11px] leading-snug tabular-nums ${
                       card.secondaryColor ? 'font-bold' : 'font-medium text-[#526B82]'
                     }`}
                     style={card.secondaryColor ? { color: card.secondaryColor } : undefined}

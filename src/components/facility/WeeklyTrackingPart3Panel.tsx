@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  CalendarDays,
   CalendarRange,
   Clock,
   ExternalLink,
@@ -9,6 +10,7 @@ import {
   Filter,
   ListChecks,
   RefreshCw,
+  Users,
 } from 'lucide-react';
 import { getCurrentUserProfile } from '../../services/workspaceAuth';
 import {
@@ -22,6 +24,22 @@ import {
   readAllWeeklyWarningRecords,
 } from '../../services/weeklyWarningSheetService';
 import { normalizeFacilityName } from '../../utils/facilityUtils';
+import {
+  StaffViolationImportModal,
+  StaffViolationRecord,
+  WEEKDAY_OPTIONS,
+  formatWeekdayLabel,
+  loadLocalStaffViolations,
+  normalizeWeekdayCode,
+  saveLocalStaffViolations,
+} from './StaffViolationImportModal';
+import {
+  AdminOffScheduleItem,
+  AdminOffScheduleModal,
+  findAdminScheduleForFacility,
+  loadAdminOffSchedule,
+  saveAdminOffSchedule,
+} from './AdminOffScheduleModal';
 
 interface WeeklyTrackingPart3PanelProps {
   selectedFacilityFilter?: string;
@@ -31,7 +49,169 @@ interface WeeklyTrackingPart3PanelProps {
   config: WeeklyTrackingSheetConfig;
 }
 
-type AggregationTab = 'week' | 'facility' | 'method' | 'status';
+type AggregationTab = 'week' | 'weekday' | 'facility' | 'method' | 'status' | 'staff';
+
+interface WeekdayAggregate {
+  code: string;
+  label: string;
+  order: number;
+  sheetNoCheckout: number;
+  sheetMissingOccurrences: number;
+  sheetMissingImagesSum: number;
+  adminNoCheckout: number;
+  adminMissingOccurrences: number;
+  ctvNoCheckout: number;
+  ctvMissingOccurrences: number;
+  noCheckoutCount: number;
+  missingImageOccurrences: number;
+  totalViolations: number;
+}
+
+function getRecordYearHint(r: WeeklySheetTrackingRecord): number {
+  if (r.startIso && /^\d{4}/.test(r.startIso)) {
+    return Number(r.startIso.slice(0, 4));
+  }
+  const mY = /\d{4}/.exec(r.cutoffDate || r.weekLabel || '');
+  return mY ? Number(mY[0]) : new Date().getFullYear();
+}
+
+function createEmptyWeekdayMap(): Map<string, WeekdayAggregate> {
+  const map = new Map<string, WeekdayAggregate>();
+  WEEKDAY_OPTIONS.forEach((opt, idx) => {
+    map.set(opt.code, {
+      code: opt.code,
+      label: opt.label,
+      order: idx,
+      sheetNoCheckout: 0,
+      sheetMissingOccurrences: 0,
+      sheetMissingImagesSum: 0,
+      adminNoCheckout: 0,
+      adminMissingOccurrences: 0,
+      ctvNoCheckout: 0,
+      ctvMissingOccurrences: 0,
+      noCheckoutCount: 0,
+      missingImageOccurrences: 0,
+      totalViolations: 0,
+    });
+  });
+  return map;
+}
+
+interface ParsedViolationEntry {
+  weekdayCode: string;
+  isNoCheckout: boolean;
+  isMissingImage: boolean;
+  deficit: number;
+}
+
+function parseViolationEntries(
+  record: WeeklySheetTrackingRecord,
+  targetMonthKey = '',
+): ParsedViolationEntry[] {
+  const details = (record.violationDetails || '').trim();
+  if (!details) return [];
+  const yearHint = getRecordYearHint(record);
+  const startMonthNum =
+    record.startIso && /^\d{4}-\d{2}/.test(record.startIso)
+      ? Number(record.startIso.slice(5, 7))
+      : 0;
+  const recordMonthKey =
+    extractMonthYearKey(record.monthLabel || '') ||
+    extractMonthYearKey(record.startIso || '') ||
+    extractMonthYearKey(record.cutoffDate || '') ||
+    extractMonthYearKey(record.weekLabel || '');
+
+  const parts = details
+    .split(/[;\n]+/)
+    .map(p => p.trim())
+    .filter(Boolean);
+
+  const results: ParsedViolationEntry[] = [];
+
+  parts.forEach(part => {
+    const mDate = /(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?/.exec(part);
+    let entryMonthKey = '';
+    if (mDate) {
+      const mm = Number(mDate[2]);
+      let y = mDate[3] ? Number(mDate[3]) : yearHint;
+      if (y < 100) y += 2000;
+      if (!mDate[3] && startMonthNum === 12 && mm === 1) {
+        y += 1;
+      }
+      entryMonthKey = `${String(mm).padStart(2, '0')}/${y}`;
+    } else {
+      entryMonthKey = recordMonthKey;
+    }
+
+    if (targetMonthKey && entryMonthKey && entryMonthKey !== targetMonthKey) {
+      return;
+    }
+
+    let code = '';
+    const mToken = /\(?\s*(T[2-7]|CN|Thứ\s*[2-7]|Thu\s*[2-7]|Chủ\s*nhật|Chu\s*nhat)\s*\)?/i.exec(part);
+    if (mToken) {
+      code = normalizeWeekdayCode(mToken[1]);
+    }
+    if (!code && mDate) {
+      const mm = Number(mDate[2]);
+      let y = mDate[3] ? Number(mDate[3]) : yearHint;
+      if (y < 100) y += 2000;
+      if (!mDate[3] && startMonthNum === 12 && mm === 1) {
+        y += 1;
+      }
+      const d = new Date(Date.UTC(y, mm - 1, Number(mDate[1]))).getUTCDay();
+      code = d === 0 ? 'CN' : `T${d + 1}`;
+    }
+    if (!code) return;
+
+    const colonIdx = part.indexOf(':');
+    const body = (colonIdx >= 0 ? part.slice(colonIdx + 1) : part).trim();
+
+    const isNoCheckout =
+      /không\s*check\s*out/i.test(body) ||
+      /khong\s*check\s*out/i.test(body) ||
+      /không\s*làm/i.test(body) ||
+      /\bkco\b/i.test(body);
+
+    const mMissing = /thiếu\s*(\d+)\s*ảnh/i.exec(body);
+    const mRatio = /\(\s*(\d+)\s*\/\s*(\d+)\s*\)/.exec(body);
+    const deficit = mMissing
+      ? Number(mMissing[1])
+      : mRatio
+        ? Math.max(0, Number(mRatio[2]) - Number(mRatio[1]))
+        : 0;
+    const isMissingImage = !isNoCheckout && Boolean(mMissing || mRatio || /thiếu\s*ảnh/i.test(body));
+
+    if (isNoCheckout || isMissingImage) {
+      results.push({
+        weekdayCode: code,
+        isNoCheckout,
+        isMissingImage,
+        deficit,
+      });
+    }
+  });
+
+  return results;
+}
+
+function addRecordDetailsToWeekdayMap(
+  map: Map<string, WeekdayAggregate>,
+  record: WeeklySheetTrackingRecord,
+  targetMonthKey = '',
+) {
+  const entries = parseViolationEntries(record, targetMonthKey);
+  entries.forEach(entry => {
+    const bucket = map.get(entry.weekdayCode);
+    if (!bucket) return;
+    if (entry.isNoCheckout) {
+      bucket.sheetNoCheckout += 1;
+    } else if (entry.isMissingImage) {
+      bucket.sheetMissingOccurrences += 1;
+      bucket.sheetMissingImagesSum += entry.deficit;
+    }
+  });
+}
 
 function extractMonthYearKey(raw: string): string {
   const s = (raw || '').trim();
@@ -115,6 +295,14 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
   const [userLabel, setUserLabel] = useState('');
 
   const [activeAggTab, setActiveAggTab] = useState<AggregationTab>('week');
+  const [staffViolations, setStaffViolations] = useState<StaffViolationRecord[]>(() =>
+    loadLocalStaffViolations(),
+  );
+  const [isStaffImportModalOpen, setIsStaffImportModalOpen] = useState(false);
+  const [adminSchedule, setAdminSchedule] = useState<AdminOffScheduleItem[]>(() =>
+    loadAdminOffSchedule(),
+  );
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
 
   const loadRecords = useCallback(async () => {
     const profile = getCurrentUserProfile();
@@ -153,8 +341,24 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     const handler = () => {
       void loadRecords();
     };
+    const staffHandler = () => {
+      setStaffViolations(loadLocalStaffViolations());
+    };
+    const scheduleHandler = () => {
+      setAdminSchedule(loadAdminOffSchedule());
+    };
     window.addEventListener('weekly-warning-sheet-updated', handler);
-    return () => window.removeEventListener('weekly-warning-sheet-updated', handler);
+    window.addEventListener('staff-violations-updated', staffHandler);
+    window.addEventListener('admin-off-schedule-updated', scheduleHandler);
+    window.addEventListener('storage', staffHandler);
+    window.addEventListener('storage', scheduleHandler);
+    return () => {
+      window.removeEventListener('weekly-warning-sheet-updated', handler);
+      window.removeEventListener('staff-violations-updated', staffHandler);
+      window.removeEventListener('admin-off-schedule-updated', scheduleHandler);
+      window.removeEventListener('storage', staffHandler);
+      window.removeEventListener('storage', scheduleHandler);
+    };
   }, [loadRecords]);
 
   const activeGlobalMonthKey = useMemo(
@@ -166,6 +370,29 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     if (!selectedFacilityFilter || selectedFacilityFilter === 'all') return 'all';
     return normalizeFacilityName(selectedFacilityFilter) || selectedFacilityFilter;
   }, [selectedFacilityFilter]);
+
+  // Tổng hợp theo THÁNG đang lọc ở phía trên (không bị thu hẹp theo khoảng ngày đơn lẻ)
+  const monthScopedRecords = useMemo(() => {
+    return records.filter(r => {
+      if (activeGlobalMonthKey) {
+        const monthKeys = [
+          extractMonthYearKey(r.monthLabel || ''),
+          extractMonthYearKey(r.startIso || ''),
+          extractMonthYearKey(r.endIso || ''),
+          extractMonthYearKey(r.cutoffDate || ''),
+          extractMonthYearKey(r.weekLabel || ''),
+        ].filter(Boolean);
+        if (monthKeys.length > 0 && !monthKeys.includes(activeGlobalMonthKey)) {
+          return false;
+        }
+      }
+      if (normalizedGlobalFacility !== 'all') {
+        const rowFac = normalizeFacilityName(r.coSo) || r.coSo;
+        if (rowFac !== normalizedGlobalFacility) return false;
+      }
+      return true;
+    });
+  }, [records, activeGlobalMonthKey, normalizedGlobalFacility]);
 
   // Phần KPI Lớn & Chỉ số tái phạm chịu sự chi phối của "Bộ lọc báo cáo" (Tháng, Cơ sở, Khoảng ngày); Tổng hợp theo chiều dữ liệu đọc toàn bộ sheet
   const reportScopedRecords = useMemo(() => {
@@ -319,6 +546,256 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     };
   }, [reportScopedRecords]);
 
+  const topViolationStats = useMemo(() => {
+    const weekdayMap = createEmptyWeekdayMap();
+    monthScopedRecords.forEach(r => {
+      addRecordDetailsToWeekdayMap(weekdayMap, r, activeGlobalMonthKey);
+    });
+
+    const scopedStaff = staffViolations.filter(r => {
+      if (activeGlobalMonthKey && r.monthKey && r.monthKey !== activeGlobalMonthKey) return false;
+      if (normalizedGlobalFacility !== 'all' && r.coSo) {
+        const fac = normalizeFacilityName(r.coSo) || r.coSo;
+        if (fac !== normalizedGlobalFacility) return false;
+      }
+      return true;
+    });
+
+    const staffAggMap = new Map<
+      string,
+      {
+        name: string;
+        role: 'Admin' | 'CTV';
+        coSo: string;
+        weekday: string;
+        noCheckoutCount: number;
+        missingImageCount: number;
+        total: number;
+      }
+    >();
+    let hasWeekdayTaggedStaff = false;
+
+    scopedStaff.forEach(r => {
+      const cleanName = r.name.trim();
+      const wd = normalizeWeekdayCode(r.weekday);
+      if (wd) {
+        hasWeekdayTaggedStaff = true;
+        const wdBucket = weekdayMap.get(wd);
+        if (wdBucket) {
+          if (r.role === 'Admin') {
+            wdBucket.adminNoCheckout += r.noCheckoutCount || 0;
+            wdBucket.adminMissingOccurrences += r.missingImageCount || 0;
+          } else {
+            wdBucket.ctvNoCheckout += r.noCheckoutCount || 0;
+            wdBucket.ctvMissingOccurrences += r.missingImageCount || 0;
+          }
+        }
+      }
+
+      if (!cleanName) return;
+      const key = `${r.role}|${cleanName.toLowerCase()}`;
+      const cur = staffAggMap.get(key) || {
+        name: cleanName,
+        role: r.role,
+        coSo: r.coSo || '',
+        weekday: wd,
+        noCheckoutCount: 0,
+        missingImageCount: 0,
+        total: 0,
+      };
+      cur.noCheckoutCount += r.noCheckoutCount || 0;
+      cur.missingImageCount += r.missingImageCount || 0;
+      cur.total = cur.noCheckoutCount + cur.missingImageCount;
+      if (!cur.coSo && r.coSo) cur.coSo = r.coSo;
+      if (!cur.weekday && wd) cur.weekday = wd;
+      staffAggMap.set(key, cur);
+    });
+
+    const allWeekdays = Array.from(weekdayMap.values()).map(w => {
+      const noCheckoutCount = w.sheetNoCheckout + w.adminNoCheckout + w.ctvNoCheckout;
+      const missingImageOccurrences =
+        w.sheetMissingOccurrences + w.adminMissingOccurrences + w.ctvMissingOccurrences;
+      const totalViolations = noCheckoutCount + missingImageOccurrences;
+      return {
+        ...w,
+        noCheckoutCount,
+        missingImageOccurrences,
+        totalViolations,
+      };
+    });
+
+    const rankedWeekdays = allWeekdays
+      .filter(w => w.totalViolations > 0)
+      .sort(
+        (a, b) =>
+          b.totalViolations - a.totalViolations ||
+          b.noCheckoutCount - a.noCheckoutCount ||
+          b.missingImageOccurrences - a.missingImageOccurrences ||
+          b.sheetMissingImagesSum - a.sheetMissingImagesSum ||
+          a.order - b.order,
+      );
+
+    const topNoCheckoutWeekday =
+      [...rankedWeekdays].sort(
+        (a, b) =>
+          b.noCheckoutCount - a.noCheckoutCount ||
+          b.totalViolations - a.totalViolations ||
+          a.order - b.order,
+      )[0] || null;
+
+    const topMissingImagesWeekday =
+      [...rankedWeekdays].sort(
+        (a, b) =>
+          b.missingImageOccurrences - a.missingImageOccurrences ||
+          b.sheetMissingImagesSum - a.sheetMissingImagesSum ||
+          b.totalViolations - a.totalViolations ||
+          a.order - b.order,
+      )[0] || null;
+
+    const sortStaffDesc = (
+      a: { total: number; noCheckoutCount: number; missingImageCount: number; name: string },
+      b: { total: number; noCheckoutCount: number; missingImageCount: number; name: string },
+    ) =>
+      b.total - a.total ||
+      b.noCheckoutCount - a.noCheckoutCount ||
+      b.missingImageCount - a.missingImageCount ||
+      a.name.localeCompare(b.name, 'vi');
+
+    const rankedAllStaff = Array.from(staffAggMap.values()).filter(s => s.total > 0).sort(sortStaffDesc);
+    const rankedAdmins = rankedAllStaff.filter(s => s.role === 'Admin');
+    const rankedCtvs = rankedAllStaff.filter(s => s.role === 'CTV');
+
+    return {
+      rankedWeekdays,
+      top1Weekday: rankedWeekdays[0] || null,
+      top2Weekday: rankedWeekdays[1] || null,
+      topNoCheckoutWeekday,
+      topMissingImagesWeekday,
+      top1Admin: rankedAdmins[0] || null,
+      top2Admin: rankedAdmins[1] || null,
+      top1Ctv: rankedCtvs[0] || null,
+      top2Ctv: rankedCtvs[1] || null,
+      rankedAllStaff,
+      hasLoadedStaffData: staffViolations.length > 0,
+      hasWeekdayTaggedStaff,
+      scopedStaffCount: scopedStaff.length,
+    };
+  }, [monthScopedRecords, staffViolations, activeGlobalMonthKey, normalizedGlobalFacility]);
+
+  // Phân loại lượt vi phạm Admin vs CTV dựa theo Lịch nghỉ cố định của Admin tại từng cơ sở (theo tháng đang lọc)
+  const adminCtvStats = useMemo(() => {
+    let adminNoCheckout = 0;
+    let adminMissingOccurrences = 0;
+    let adminMissingImagesSum = 0;
+    let ctvNoCheckout = 0;
+    let ctvMissingOccurrences = 0;
+    let ctvMissingImagesSum = 0;
+
+    const facilityMap = new Map<
+      string,
+      {
+        coSo: string;
+        shortName: string;
+        adminName: string;
+        offWeekday: string;
+        adminNoCheckout: number;
+        adminMissingOccurrences: number;
+        adminMissingImagesSum: number;
+        adminTotal: number;
+        ctvNoCheckout: number;
+        ctvMissingOccurrences: number;
+        ctvMissingImagesSum: number;
+        ctvTotal: number;
+        totalViolations: number;
+      }
+    >();
+
+    monthScopedRecords.forEach(r => {
+      const entries = parseViolationEntries(r, activeGlobalMonthKey);
+      if (entries.length === 0) return;
+
+      const facKey = normalizeFacilityName(r.coSo) || r.coSo.trim() || 'Khác';
+      const sched = findAdminScheduleForFacility(facKey, adminSchedule);
+      const offWeekday = sched?.offWeekday || '';
+      const adminName = sched?.adminName || 'Admin phụ trách';
+      const shortName = sched?.shortName || facKey.replace(/^Cơ sở\s+/i, '');
+
+      const cur = facilityMap.get(facKey) || {
+        coSo: facKey,
+        shortName,
+        adminName,
+        offWeekday,
+        adminNoCheckout: 0,
+        adminMissingOccurrences: 0,
+        adminMissingImagesSum: 0,
+        adminTotal: 0,
+        ctvNoCheckout: 0,
+        ctvMissingOccurrences: 0,
+        ctvMissingImagesSum: 0,
+        ctvTotal: 0,
+        totalViolations: 0,
+      };
+
+      entries.forEach(entry => {
+        const isCtvTurn = Boolean(offWeekday && entry.weekdayCode === offWeekday);
+        if (isCtvTurn) {
+          if (entry.isNoCheckout) {
+            ctvNoCheckout += 1;
+            cur.ctvNoCheckout += 1;
+          } else if (entry.isMissingImage) {
+            ctvMissingOccurrences += 1;
+            ctvMissingImagesSum += entry.deficit;
+            cur.ctvMissingOccurrences += 1;
+            cur.ctvMissingImagesSum += entry.deficit;
+          }
+          cur.ctvTotal += 1;
+        } else {
+          if (entry.isNoCheckout) {
+            adminNoCheckout += 1;
+            cur.adminNoCheckout += 1;
+          } else if (entry.isMissingImage) {
+            adminMissingOccurrences += 1;
+            adminMissingImagesSum += entry.deficit;
+            cur.adminMissingOccurrences += 1;
+            cur.adminMissingImagesSum += entry.deficit;
+          }
+          cur.adminTotal += 1;
+        }
+        cur.totalViolations += 1;
+      });
+
+      facilityMap.set(facKey, cur);
+    });
+
+    const adminTotal = adminNoCheckout + adminMissingOccurrences;
+    const ctvTotal = ctvNoCheckout + ctvMissingOccurrences;
+    const totalClassified = adminTotal + ctvTotal;
+    const adminPercent = totalClassified > 0 ? (adminTotal / totalClassified) * 100 : 0;
+    const ctvPercent = totalClassified > 0 ? (ctvTotal / totalClassified) * 100 : 0;
+
+    const byFacility = Array.from(facilityMap.values()).sort(
+      (a, b) =>
+        b.totalViolations - a.totalViolations ||
+        b.ctvTotal - a.ctvTotal ||
+        a.shortName.localeCompare(b.shortName, 'vi'),
+    );
+
+    return {
+      adminNoCheckout,
+      adminMissingOccurrences,
+      adminMissingImagesSum,
+      adminTotal,
+      adminPercent,
+      ctvNoCheckout,
+      ctvMissingOccurrences,
+      ctvMissingImagesSum,
+      ctvTotal,
+      ctvPercent,
+      totalClassified,
+      byFacility,
+    };
+  }, [monthScopedRecords, adminSchedule, activeGlobalMonthKey]);
+
   const byWeekAgg = useMemo(() => {
     const map = new Map<
       string,
@@ -367,6 +844,62 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       (b.startIso || b.key).localeCompare(a.startIso || a.key),
     );
   }, [records]);
+
+  const byWeekdayAgg = useMemo(() => {
+    const map = createEmptyWeekdayMap();
+    monthScopedRecords.forEach(r => {
+      addRecordDetailsToWeekdayMap(map, r, activeGlobalMonthKey);
+    });
+    staffViolations.forEach(s => {
+      if (activeGlobalMonthKey && s.monthKey && s.monthKey !== activeGlobalMonthKey) return;
+      if (normalizedGlobalFacility !== 'all' && s.coSo) {
+        const fac = normalizeFacilityName(s.coSo) || s.coSo;
+        if (fac !== normalizedGlobalFacility) return;
+      }
+      const wd = normalizeWeekdayCode(s.weekday);
+      if (!wd) return;
+      const bucket = map.get(wd);
+      if (!bucket) return;
+      if (s.role === 'Admin') {
+        bucket.adminNoCheckout += s.noCheckoutCount || 0;
+        bucket.adminMissingOccurrences += s.missingImageCount || 0;
+      } else {
+        bucket.ctvNoCheckout += s.noCheckoutCount || 0;
+        bucket.ctvMissingOccurrences += s.missingImageCount || 0;
+      }
+    });
+
+    const list = Array.from(map.values()).map(w => {
+      const noCheckoutCount = w.sheetNoCheckout + w.adminNoCheckout + w.ctvNoCheckout;
+      const missingImageOccurrences =
+        w.sheetMissingOccurrences + w.adminMissingOccurrences + w.ctvMissingOccurrences;
+      const totalViolations = noCheckoutCount + missingImageOccurrences;
+      return {
+        ...w,
+        noCheckoutCount,
+        missingImageOccurrences,
+        totalViolations,
+      };
+    });
+
+    const rankOrder = [...list]
+      .filter(w => w.totalViolations > 0)
+      .sort(
+        (a, b) =>
+          b.totalViolations - a.totalViolations ||
+          b.noCheckoutCount - a.noCheckoutCount ||
+          b.missingImageOccurrences - a.missingImageOccurrences ||
+          b.sheetMissingImagesSum - a.sheetMissingImagesSum ||
+          a.order - b.order,
+      );
+    const rankByCode = new Map<string, number>();
+    rankOrder.forEach((w, idx) => rankByCode.set(w.code, idx + 1));
+
+    return list.map(w => ({
+      ...w,
+      rank: rankByCode.get(w.code) || null,
+    }));
+  }, [monthScopedRecords, staffViolations, activeGlobalMonthKey, normalizedGlobalFacility]);
 
   const byFacilityAgg = useMemo(() => {
     const map = new Map<
@@ -479,28 +1012,6 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {safeMasterUrl && (
-            <a
-              href={safeMasterUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Mở Google Sheet tổng</span>
-            </a>
-          )}
-          <button
-            type="button"
-            onClick={() => void loadRecords()}
-            disabled={isLoading}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B5EA6] hover:bg-[#154b86] disabled:opacity-60 text-white text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>{isLoading ? 'Đang tải...' : 'Làm mới từ Sheet'}</span>
-          </button>
-        </div>
       </div>
 
       <div className="p-4 sm:p-5 space-y-4 text-xs">
@@ -668,8 +1179,9 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
               </div>
             </div>
 
-            {/* 2 Chỉ số tái phạm & không tái vi phạm */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* 4 Chỉ số bổ sung: Tái phạm, Không tái vi phạm, Top 1 & 2 Thứ vi phạm, và Phân loại Admin & CTV */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+              {/* 1. Chỉ số tái phạm */}
               <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50/45 shadow-2xs flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-rose-800">
@@ -698,6 +1210,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                 </p>
               </div>
 
+              {/* 2. Chỉ số không tái vi phạm */}
               <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/45 shadow-2xs flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
@@ -725,6 +1238,185 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                   Tỷ lệ cơ sở chỉ có <strong>1 tuần vi phạm</strong> và không tái phạm trong kỳ lọc
                 </p>
               </div>
+
+              {/* 3. Thứ có lượt vi phạm KCO & Thiếu ảnh nhiều thứ 1 & thứ 2 (1 ô theo tháng đang lọc) */}
+              <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/40 shadow-2xs flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+                    3. Thứ vi phạm nhiều nhất
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-200/70 text-amber-950 text-[10px] font-bold font-mono shrink-0">
+                    {activeGlobalMonthKey ? `Tháng ${activeGlobalMonthKey}` : 'Tất cả tháng'}
+                  </span>
+                </div>
+
+                {topViolationStats.top1Weekday ? (
+                  <div className="space-y-1.5">
+                    {/* TOP 1 */}
+                    <div className="px-2.5 py-2 rounded-lg bg-white/90 border border-amber-200/80">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9.5px] font-extrabold font-mono shrink-0">
+                            #1
+                          </span>
+                          <span className="text-base font-extrabold text-[#1A3A5C]">
+                            {topViolationStats.top1Weekday.label}
+                          </span>
+                        </div>
+                        <span className="text-sm font-extrabold text-amber-900 font-mono tabular-nums">
+                          {topViolationStats.top1Weekday.totalViolations} lượt
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] text-slate-700 font-mono tabular-nums">
+                        Không check out: <strong className="text-rose-700">{topViolationStats.top1Weekday.noCheckoutCount}</strong>
+                        {' · '}
+                        Thiếu ảnh: <strong className="text-amber-800">{topViolationStats.top1Weekday.missingImageOccurrences}</strong>
+                        {topViolationStats.top1Weekday.sheetMissingImagesSum > 0 && (
+                          <span className="text-slate-500"> ({topViolationStats.top1Weekday.sheetMissingImagesSum} ảnh)</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* TOP 2 */}
+                    <div className="px-2.5 py-2 rounded-lg bg-white/80 border border-indigo-200/80">
+                      {topViolationStats.top2Weekday ? (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9.5px] font-extrabold font-mono shrink-0">
+                                #2
+                              </span>
+                              <span className="text-sm font-extrabold text-[#1A3A5C]">
+                                {topViolationStats.top2Weekday.label}
+                              </span>
+                            </div>
+                            <span className="text-xs font-extrabold text-indigo-900 font-mono tabular-nums">
+                              {topViolationStats.top2Weekday.totalViolations} lượt
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[10.5px] text-slate-700 font-mono tabular-nums">
+                            Không check out: <strong className="text-rose-700">{topViolationStats.top2Weekday.noCheckoutCount}</strong>
+                            {' · '}
+                            Thiếu ảnh: <strong className="text-amber-800">{topViolationStats.top2Weekday.missingImageOccurrences}</strong>
+                            {topViolationStats.top2Weekday.sheetMissingImagesSum > 0 && (
+                              <span className="text-slate-500"> ({topViolationStats.top2Weekday.sheetMissingImagesSum} ảnh)</span>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-[11px] text-slate-500 italic">
+                          Chỉ có 1 thứ phát sinh vi phạm trong kỳ
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-xs font-semibold text-slate-500 py-2">
+                    Chưa có dữ liệu vi phạm theo thứ trong{' '}
+                    {activeGlobalMonthKey ? `tháng ${activeGlobalMonthKey}` : 'kỳ lọc'}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-amber-200/70 text-[10.5px] flex items-center justify-between gap-2">
+                  <span className="text-slate-600 truncate">
+                    Tổng hợp toàn bộ tuần trong{' '}
+                    <strong className="text-[#1A3A5C]">
+                      {activeGlobalMonthKey ? `T${activeGlobalMonthKey}` : 'kỳ lọc'}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveAggTab('weekday')}
+                    className="font-bold text-[#1B5EA6] hover:underline shrink-0 cursor-pointer"
+                  >
+                    Xem 7 thứ
+                  </button>
+                </div>
+              </div>
+
+              {/* 4. Phân loại vi phạm: Admin vs CTV (dựa theo lịch nghỉ cố định của Admin tại 19 cơ sở) */}
+              <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50/40 shadow-2xs flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#1A3A5C]">
+                    4. Phân loại Admin &amp; CTV
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-sky-200/70 text-[#1A3A5C] text-[10px] font-bold font-mono shrink-0">
+                    {activeGlobalMonthKey ? `Tháng ${activeGlobalMonthKey}` : 'Tất cả tháng'}
+                  </span>
+                </div>
+
+                {adminCtvStats.totalClassified > 0 ? (
+                  <div className="space-y-1.5">
+                    {/* ADMIN */}
+                    <div className="px-2.5 py-2 rounded-lg bg-white/90 border border-sky-200/90">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-[#1B5EA6] text-white text-[9.5px] font-extrabold font-mono shrink-0">
+                            ADMIN
+                          </span>
+                          <span className="text-[11px] font-semibold text-slate-600 font-mono">
+                            ({adminCtvStats.adminPercent.toFixed(0)}%)
+                          </span>
+                        </div>
+                        <span className="text-sm font-extrabold text-[#1A3A5C] font-mono tabular-nums">
+                          {adminCtvStats.adminTotal} lượt
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] text-slate-700 font-mono tabular-nums">
+                        Không làm: <strong className="text-rose-700">{adminCtvStats.adminNoCheckout}</strong>
+                        {' · '}
+                        Làm thiếu: <strong className="text-amber-800">{adminCtvStats.adminMissingOccurrences}</strong>
+                        {adminCtvStats.adminMissingImagesSum > 0 && (
+                          <span className="text-slate-500"> ({adminCtvStats.adminMissingImagesSum} ảnh)</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* CTV */}
+                    <div className="px-2.5 py-2 rounded-lg bg-white/90 border border-purple-200/90">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-1.5 py-0.5 rounded bg-purple-700 text-white text-[9.5px] font-extrabold font-mono shrink-0">
+                            CTV
+                          </span>
+                          <span className="text-[11px] font-semibold text-slate-600 font-mono">
+                            ({adminCtvStats.ctvPercent.toFixed(0)}%)
+                          </span>
+                        </div>
+                        <span className="text-sm font-extrabold text-purple-900 font-mono tabular-nums">
+                          {adminCtvStats.ctvTotal} lượt
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] text-slate-700 font-mono tabular-nums">
+                        Không làm: <strong className="text-rose-700">{adminCtvStats.ctvNoCheckout}</strong>
+                        {' · '}
+                        Làm thiếu: <strong className="text-amber-800">{adminCtvStats.ctvMissingOccurrences}</strong>
+                        {adminCtvStats.ctvMissingImagesSum > 0 && (
+                          <span className="text-slate-500"> ({adminCtvStats.ctvMissingImagesSum} ảnh)</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-xs font-semibold text-slate-500 py-2">
+                    Chưa có lượt vi phạm trong{' '}
+                    {activeGlobalMonthKey ? `tháng ${activeGlobalMonthKey}` : 'kỳ lọc'}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-sky-200/70 text-[10.5px] flex items-center justify-between gap-2">
+                  <span className="text-slate-600 truncate">
+                    Tổng <strong className="text-[#1A3A5C] font-mono">{adminCtvStats.totalClassified}</strong> lượt theo lịch nghỉ
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsScheduleModalOpen(true)}
+                    className="font-bold text-[#1B5EA6] hover:underline shrink-0 cursor-pointer"
+                  >
+                    Lịch nghỉ ({adminSchedule.length} CS)
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* 4 Aggregation Dimensions */}
@@ -750,6 +1442,18 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                   >
                     <CalendarRange className="w-3 h-3" />
                     <span>Theo Tuần ({byWeekAgg.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveAggTab('weekday')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      activeAggTab === 'weekday'
+                        ? 'bg-[#1B5EA6] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <CalendarDays className="w-3 h-3" />
+                    <span>Theo Thứ (7)</span>
                   </button>
                   <button
                     type="button"
@@ -786,6 +1490,18 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                   >
                     <Clock className="w-3 h-3" />
                     <span>Theo Trạng thái</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveAggTab('staff')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      activeAggTab === 'staff'
+                        ? 'bg-[#1B5EA6] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Users className="w-3 h-3" />
+                    <span>Admin &amp; CTV ({adminCtvStats.byFacility.length})</span>
                   </button>
                 </div>
               </div>
@@ -834,6 +1550,64 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                                 <span>Mở tab</span>
                                 <ExternalLink className="w-3 h-3" />
                               </a>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {activeAggTab === 'weekday' && (
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-slate-50 text-slate-600 uppercase font-semibold border-b border-slate-200">
+                      <tr>
+                        <th className="p-2.5">Thứ</th>
+                        <th className="p-2.5 text-center text-rose-700">Lượt Không check out</th>
+                        <th className="p-2.5 text-center text-amber-700">Lượt Thiếu ảnh</th>
+                        <th className="p-2.5 text-center">Số ảnh thiếu</th>
+                        <th className="p-2.5 text-center text-[#1A3A5C]">Tổng lượt vi phạm</th>
+                        <th className="p-2.5 text-center">Xếp hạng</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {byWeekdayAgg.map(w => (
+                        <tr
+                          key={w.code}
+                          className={
+                            w.rank === 1
+                              ? 'bg-amber-50/70 font-semibold'
+                              : w.rank === 2
+                                ? 'bg-indigo-50/50 font-semibold'
+                                : 'hover:bg-slate-50/80'
+                          }
+                        >
+                          <td className="p-2.5 font-semibold text-[#1A3A5C]">{w.label}</td>
+                          <td className="p-2.5 text-center font-mono font-bold text-rose-700">
+                            {w.noCheckoutCount}
+                          </td>
+                          <td className="p-2.5 text-center font-mono font-bold text-amber-700">
+                            {w.missingImageOccurrences}
+                          </td>
+                          <td className="p-2.5 text-center font-mono text-slate-600">
+                            {w.sheetMissingImagesSum}
+                          </td>
+                          <td className="p-2.5 text-center font-mono font-extrabold text-[#1A3A5C]">
+                            {w.totalViolations}
+                          </td>
+                          <td className="p-2.5 text-center font-mono">
+                            {w.rank === 1 ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[10px] font-extrabold">
+                                TOP 1
+                              </span>
+                            ) : w.rank === 2 ? (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-200/80 text-indigo-950 text-[10px] font-extrabold">
+                                TOP 2
+                              </span>
+                            ) : w.rank ? (
+                              <span className="text-slate-500">#{w.rank}</span>
+                            ) : (
+                              <span className="text-slate-400">--</span>
                             )}
                           </td>
                         </tr>
@@ -932,12 +1706,107 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                     </tbody>
                   </table>
                 )}
+                {activeAggTab === 'staff' && (
+                  adminCtvStats.byFacility.length === 0 ? (
+                    <div className="p-5 text-center text-slate-500 space-y-2">
+                      <p>
+                        Chưa có dữ liệu vi phạm để phân loại Admin &amp; CTV trong{' '}
+                        {activeGlobalMonthKey ? `tháng ${activeGlobalMonthKey}` : 'kỳ lọc'}.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setIsScheduleModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1B5EA6] text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        <CalendarDays className="w-3.5 h-3.5" />
+                        <span>Xem lịch nghỉ Admin ({adminSchedule.length} CS)</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 text-slate-600 uppercase font-semibold border-b border-slate-200">
+                        <tr>
+                          <th className="p-2.5">Cơ sở</th>
+                          <th className="p-2.5">Admin phụ trách (Nghỉ)</th>
+                          <th className="p-2.5 text-center text-[#1B5EA6]">Admin: Không làm</th>
+                          <th className="p-2.5 text-center text-[#1B5EA6]">Admin: Làm thiếu</th>
+                          <th className="p-2.5 text-center text-purple-700">CTV: Không làm</th>
+                          <th className="p-2.5 text-center text-purple-700">CTV: Làm thiếu</th>
+                          <th className="p-2.5 text-center text-[#1A3A5C]">Tổng lượt</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {adminCtvStats.byFacility.map(row => (
+                          <tr key={row.coSo} className="hover:bg-slate-50/80">
+                            <td className="p-2.5 font-semibold text-[#1A3A5C]">{row.shortName}</td>
+                            <td className="p-2.5 text-slate-700">
+                              <span>{row.adminName}</span>
+                              {row.offWeekday && (
+                                <span
+                                  className={`ml-1.5 inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    row.offWeekday === 'T2'
+                                      ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  }`}
+                                >
+                                  Nghỉ {formatWeekdayLabel(row.offWeekday)}
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-bold text-rose-700">
+                              {row.adminNoCheckout}
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-bold text-amber-700">
+                              {row.adminMissingOccurrences}
+                              {row.adminMissingImagesSum > 0 && (
+                                <span className="text-[10px] font-normal text-slate-500"> ({row.adminMissingImagesSum} ảnh)</span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-bold text-rose-700 bg-purple-50/35">
+                              {row.ctvNoCheckout}
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-bold text-amber-700 bg-purple-50/35">
+                              {row.ctvMissingOccurrences}
+                              {row.ctvMissingImagesSum > 0 && (
+                                <span className="text-[10px] font-normal text-slate-500"> ({row.ctvMissingImagesSum} ảnh)</span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-extrabold text-[#1A3A5C]">
+                              {row.totalViolations}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )
+                )}
               </div>
             </div>
 
           </>
         )}
       </div>
+
+      <StaffViolationImportModal
+        isOpen={isStaffImportModalOpen}
+        onClose={() => setIsStaffImportModalOpen(false)}
+        records={staffViolations}
+        onSaveRecords={next => {
+          saveLocalStaffViolations(next);
+          setStaffViolations(next);
+        }}
+        defaultMonthKey={activeGlobalMonthKey}
+      />
+
+      <AdminOffScheduleModal
+        isOpen={isScheduleModalOpen}
+        onClose={() => setIsScheduleModalOpen(false)}
+        schedule={adminSchedule}
+        onSaveSchedule={next => {
+          saveAdminOffSchedule(next);
+          setAdminSchedule(next);
+        }}
+      />
     </div>
   );
 };

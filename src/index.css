@@ -1570,14 +1570,7 @@ main {
   background: #fff0eb;
 }
 
-.feedback-panel .table-scroll td:nth-child(2),
-.feedback-panel .table-scroll td:nth-child(6) {
-  text-align: left;
-}
-
 .feedback-text {
-  min-width: 260px;
-  max-width: 420px;
   line-height: 1.45;
 }
 
@@ -1862,12 +1855,28 @@ main {
   display: inline-flex;
 }
 
-.facility-table-panel .table-scroll,
-.feedback-panel .table-scroll {
+.facility-table-panel .table-scroll {
   max-height: 480px;
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: #c4d7e5 #f4f8fb;
+}
+
+.feedback-panel .table-scroll {
+  max-height: 480px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #c4d7e5 #f4f8fb;
+}
+
+@media (width <= 860px) {
+  .feedback-panel .table-scroll {
+    overflow-x: auto;
+  }
+  .feedback-panel table {
+    min-width: 780px;
+  }
 }
 
 .facility-table-panel .table-scroll::-webkit-scrollbar,
@@ -1887,16 +1896,21 @@ main {
   border-radius: 4px;
 }
 
-.facility-table-panel table,
-.feedback-panel table {
+.facility-table-panel table {
   width: 100%;
   min-width: 100%;
   table-layout: auto;
   font-size: 12px;
 }
 
-.facility-table-panel th,
-.feedback-panel th {
+.feedback-panel table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  font-size: 12px;
+}
+
+.facility-table-panel th {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -1907,46 +1921,45 @@ main {
   letter-spacing: 0.02em;
 }
 
-.facility-table-panel td,
-.feedback-panel td {
+.feedback-panel th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  padding: 9px 8px;
+  font-size: 10.5px;
+  white-space: normal;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+}
+
+.facility-table-panel td {
   padding: 8px 8px;
   white-space: nowrap;
 }
 
-.feedback-panel .col-customer {
-  text-align: left;
+.feedback-panel td {
+  padding: 10px 8px;
   white-space: normal;
-  min-width: 140px;
-  max-width: 180px;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
-.feedback-panel .col-facility {
+.feedback-panel .col-customer,
+.feedback-panel .col-detail,
+.feedback-panel .col-action,
+.feedback-panel .col-solution,
+.feedback-panel .col-status {
   text-align: left;
   white-space: normal;
-  min-width: 110px;
 }
 
-.feedback-panel .col-subject {
-  text-align: left;
-  white-space: normal;
-  min-width: 100px;
-}
-
+.feedback-panel .col-date,
+.feedback-panel .col-facility,
+.feedback-panel .col-subject,
 .feedback-panel .col-rating {
-  width: 60px;
   text-align: center;
-}
-
-.feedback-panel .col-detail {
-  text-align: left;
   white-space: normal;
-  min-width: 250px;
-}
-
-.feedback-panel .col-action {
-  text-align: left;
-  white-space: normal;
-  min-width: 250px;
 }
 
 .facility-table-panel .col-facility {

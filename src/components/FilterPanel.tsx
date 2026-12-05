@@ -1,51 +1,38 @@
 import React from 'react';
 import { FilterState } from '../types';
-import { formatDateInput } from '../services/sheetService';
 import { Filter, RotateCcw } from 'lucide-react';
+
+export interface MonthOption {
+  value: string; // 'YYYY-MM'
+  label: string; // 'Tháng MM/YYYY'
+  start: string; // 'YYYY-MM-01'
+  end: string; // 'YYYY-MM-DD'
+}
 
 interface FilterPanelProps {
   filters: FilterState;
   onFilterChange: (updates: Partial<FilterState>) => void;
-  onPreset: (preset: 'month' | '30' | '90' | 'year') => void;
+  onSelectMonth: (monthKey: string) => void;
+  onPresetMonth?: (preset: 'current' | 'previous' | 'all') => void;
   onReset: () => void;
+  monthOptions: MonthOption[];
+  selectedMonthKey: string;
   facilities: string[];
   subjects: string[];
   courses: string[];
 }
 
-function getActivePreset(start: string, end: string): 'month' | '30' | '90' | 'year' | null {
-  const now = new Date();
-  const monthStart = formatDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
-  const monthEnd = formatDateInput(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-  if (start === monthStart && end === monthEnd) return 'month';
-
-  const today = formatDateInput(now);
-  if (end !== today) return null;
-
-  const d30 = new Date(now);
-  d30.setDate(d30.getDate() - 29);
-  if (start === formatDateInput(d30)) return '30';
-
-  const d90 = new Date(now);
-  d90.setDate(d90.getDate() - 89);
-  if (start === formatDateInput(d90)) return '90';
-
-  const ytd = new Date(now.getFullYear(), 0, 1);
-  if (start === formatDateInput(ytd)) return 'year';
-
-  return null;
-}
-
 export const FilterPanel: React.FC<FilterPanelProps> = ({
   filters,
   onFilterChange,
-  onPreset,
+  onSelectMonth,
   onReset,
+  monthOptions,
+  selectedMonthKey,
   facilities,
   subjects,
   courses
 }) => {
-  const activePreset = getActivePreset(filters.start, filters.end);
 
   // Ưu tiên hiển thị Giữa khóa / Cuối khóa chuẩn xác
   const surveyTypeOptions = React.useMemo(() => {
@@ -54,13 +41,6 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     const availableBase = base.filter((b) => courses.length === 0 || courses.includes(b));
     return [...availableBase, ...extras];
   }, [courses]);
-
-  const presetItems: Array<{ id: 'month' | '30' | '90' | 'year'; label: string }> = [
-    { id: 'month', label: 'Tháng hiện tại' },
-    { id: '30', label: '30 ngày' },
-    { id: '90', label: '90 ngày' },
-    { id: 'year', label: 'Từ đầu năm' }
-  ];
 
   return (
     <section
@@ -83,54 +63,25 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             </strong>
           </div>
         </div>
-
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90] mr-1">
-            Khoảng nhanh:
-          </span>
-          {presetItems.map((item) => {
-            const isActive = activePreset === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onPreset(item.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-[#1B5EA6] text-white border-[#1B5EA6]'
-                    : 'bg-white text-[#1A3A5C] border-[#DCE6ED] hover:border-[#3EA8E0] hover:text-[#1B5EA6]'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
       </div>
 
-      <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+      <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
         <label className="flex flex-col gap-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
-            Từ ngày
+            Tháng / Thời gian
           </span>
-          <input
-            type="date"
-            value={filters.start}
-            onChange={(e) => onFilterChange({ start: e.target.value })}
+          <select
+            value={selectedMonthKey}
+            onChange={(e) => onSelectMonth(e.target.value)}
             className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0]"
-          />
-        </label>
-
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
-            Đến ngày
-          </span>
-          <input
-            type="date"
-            value={filters.end}
-            onChange={(e) => onFilterChange({ end: e.target.value })}
-            className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0]"
-          />
+          >
+            <option value="all">Toàn bộ thời gian</option>
+            {monthOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </label>
 
         <label className="flex flex-col gap-1.5">

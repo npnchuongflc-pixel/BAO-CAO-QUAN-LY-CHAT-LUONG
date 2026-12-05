@@ -1,14 +1,14 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { SheetRowItem } from '../types';
-import { formatDate, INCIDENT_SHEET_URL } from '../services/sheetService';
+import { formatDate } from '../services/sheetService';
+import { hasActionableFeedbackText } from '../services/zaloPart1Service';
 import { EmailReminderModal, DEPARTMENTS, getDefaultDepartmentId } from './EmailReminderModal';
+import { ParentFeedbackSyncModal } from './ParentFeedbackSyncModal';
 import {
   TARGET_SENDER_EMAIL,
-  googleSignIn,
   getAccessToken,
   getCurrentUser,
-  purgeOldSenderAccount,
   initAuth
 } from '../services/workspaceAuth';
 import { User } from 'firebase/auth';
@@ -26,26 +26,38 @@ import {
   Eye,
   AlertTriangle,
   AlertCircle,
-  Mail,
-  LogOut,
-  ChevronDown,
-  ChevronUp,
   Clock,
-  ExternalLink,
+  RefreshCw,
   FileSpreadsheet,
-  RefreshCw
+  ExternalLink
 } from 'lucide-react';
+import {
+  buildParentFeedbackPeriodCode,
+  getParentFeedbackMonthWeeks,
+  getWeekNumberInMonth,
+  loadParentFeedbackSyncConfig,
+  ParentFeedbackSyncConfig,
+  ParentFeedbackSyncResult
+} from '../services/parentFeedbackSheetService';
 
 interface FeedbackTableProps {
   feedback: SheetRowItem[];
-  onExportCsv: () => void;
+  periodKey?: string;
+  periodLabel?: string;
+  selectedMonthKey?: string;
+  filterSummary?: string;
+  onExportCsv?: () => void;
   onRefresh?: () => void;
 }
 
-export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExportCsv, onRefresh }) => {
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(true);
-  // Filter mode: 'all' | 'urgent' | 'unprocessed' | 'resolved' | 'sent'
-  const [filterMode, setFilterMode] = useState<'all' | 'urgent' | 'unprocessed' | 'resolved' | 'sent'>('all');
+export const FeedbackTable: React.FC<FeedbackTableProps> = ({
+  feedback,
+  periodKey,
+  periodLabel,
+  selectedMonthKey,
+  filterSummary,
+  onRefresh,
+}) => {
   const [page, setPage] = useState(1);
   const pageSize = 25;
   const [isPrinting, setIsPrinting] = useState(false);
@@ -83,52 +95,49 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
   // Success toast
   const [toastMessage, setToastMessage] = useState<string>('');
   const [sendingRowKey, setSendingRowKey] = useState<string | null>(null);
+  const [showSheetSyncModal, setShowSheetSyncModal] = useState(false);
+  const [syncConfig, setSyncConfig] = useState<ParentFeedbackSyncConfig>(() =>
+    loadParentFeedbackSyncConfig()
+  );
 
-  // Google Auth State
+  const [selectedWeek, setSelectedWeek] = useState<'all' | '1' | '2' | '3' | '4'>('all');
+  const effectiveMonthKey = selectedMonthKey || periodKey || 'all';
+
+  useEffect(() => {
+    setSelectedWeek('all');
+  }, [effectiveMonthKey]);
+
+  const monthWeeks = useMemo(
+    () => getParentFeedbackMonthWeeks(effectiveMonthKey),
+    [effectiveMonthKey]
+  );
+
+  const effectivePeriodCode = buildParentFeedbackPeriodCode(effectiveMonthKey, selectedWeek);
+  const selectedWeekInfo =
+    selectedWeek !== 'all'
+      ? monthWeeks.find((w) => String(w.weekNumber) === selectedWeek)
+      : undefined;
+  const baseMonthLabel =
+    periodLabel || (effectiveMonthKey === 'all' ? 'Toàn bộ thời gian' : effectiveMonthKey || 'Kỳ đang chọn');
+  const effectivePeriodLabel = selectedWeekInfo
+    ? `${selectedWeekInfo.label}${selectedWeekInfo.shortRange ? ` (${selectedWeekInfo.shortRange})` : ''} · ${baseMonthLabel}`
+    : baseMonthLabel;
+  const currentSyncMeta = syncConfig.periodSyncHistory?.[effectivePeriodCode];
+
+  // Google Auth State (used silently by direct email send)
   const [currentUser, setCurrentUser] = useState<User | null>(getCurrentUser());
-  const [hasToken, setHasToken] = useState<boolean>(false);
-  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(false);
 
   useEffect(() => {
     const unsub = initAuth(
-      (user, token) => {
+      (user) => {
         setCurrentUser(user);
-        setHasToken(!!token);
       },
       () => {
         setCurrentUser(null);
-        setHasToken(false);
       }
     );
-    getAccessToken().then((t) => setHasToken(!!t));
     return () => unsub();
   }, []);
-
-  const handleLoginGoogle = async () => {
-    setIsAuthLoading(true);
-    try {
-      const res = await googleSignIn();
-      if (res) {
-        setCurrentUser(res.user);
-        setHasToken(true);
-        setToastMessage(`✓ Đã đăng nhập Google: ${res.user.email}!`);
-        setTimeout(() => setToastMessage(''), 5000);
-      }
-    } catch (err: any) {
-      setToastMessage(err.message || 'Đăng nhập Google thất bại');
-      setTimeout(() => setToastMessage(''), 7000);
-    } finally {
-      setIsAuthLoading(false);
-    }
-  };
-
-  const handleLogoutGoogle = async () => {
-    await purgeOldSenderAccount();
-    setCurrentUser(null);
-    setHasToken(false);
-    setToastMessage('Đã đăng xuất tài khoản Google.');
-    setTimeout(() => setToastMessage(''), 4000);
-  };
 
   // Deterministic row key independent of index or sorting
   const getRowKey = (item: SheetRowItem): string => {
@@ -144,39 +153,45 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
     return `${student}|${customer}|${facility}|${course}|${subject}|${time}|${detailSnippet}`;
   };
 
-  const urgentCount = useMemo(() => {
-    return feedback.filter((item) => item.rating === 1 || item.rating === 2).length;
+  const actionableFeedback = useMemo(() => {
+    return feedback.filter(
+      (item) => (item.rating != null && item.rating <= 3) || hasActionableFeedbackText(item)
+    );
   }, [feedback]);
 
-  const unprocessedCount = useMemo(() => {
-    return feedback.filter((item) => (item.rating ?? 5) <= 3 && item.processStatus !== 'Đã xử lý').length;
-  }, [feedback]);
+  // Enforce month filter strictly on "Xử lý phản hồi phụ huynh"
+  const monthFilteredFeedback = useMemo(() => {
+    if (!effectiveMonthKey || effectiveMonthKey === 'all') return actionableFeedback;
+    const m = /^(\d{4})-(\d{2})$/.exec(effectiveMonthKey);
+    if (!m) return actionableFeedback;
+    const targetY = Number(m[1]);
+    const targetM = Number(m[2]) - 1;
+    return actionableFeedback.filter((item) => {
+      const d = item.responseAt || item.sentAt;
+      return d != null && d.getFullYear() === targetY && d.getMonth() === targetM;
+    });
+  }, [actionableFeedback, effectiveMonthKey]);
 
-  const resolvedCount = useMemo(() => {
-    return feedback.filter((item) => item.processStatus === 'Đã xử lý' && (item.rating ?? 5) <= 3).length;
-  }, [feedback]);
+  // Week counts across the 4 weeks of the selected month
+  const weekCounts = useMemo(() => {
+    const counts: Record<'1' | '2' | '3' | '4', number> = { '1': 0, '2': 0, '3': 0, '4': 0 };
+    for (const item of monthFilteredFeedback) {
+      const w = String(getWeekNumberInMonth(item.responseAt || item.sentAt)) as '1' | '2' | '3' | '4';
+      counts[w] = (counts[w] || 0) + 1;
+    }
+    return counts;
+  }, [monthFilteredFeedback]);
 
-  const sentCount = useMemo(() => {
-    return feedback.filter((item) => !!sentRecords[getRowKey(item)]).length;
-  }, [feedback, sentRecords]);
-
+  // Apply 4-week filter inside "Xử lý phản hồi phụ huynh"
   const displayedFeedback = useMemo(() => {
-    if (filterMode === 'urgent') {
-      return feedback.filter((item) => item.rating === 1 || item.rating === 2);
-    }
-    if (filterMode === 'unprocessed') {
-      return feedback.filter((item) => (item.rating ?? 5) <= 3 && item.processStatus !== 'Đã xử lý');
-    }
-    if (filterMode === 'resolved') {
-      return feedback.filter((item) => item.processStatus === 'Đã xử lý' && (item.rating ?? 5) <= 3);
-    }
-    if (filterMode === 'sent') {
-      return feedback.filter((item) => !!sentRecords[getRowKey(item)]);
-    }
-    return feedback;
-  }, [feedback, filterMode, sentRecords]);
+    if (selectedWeek === 'all') return monthFilteredFeedback;
+    const targetW = Number(selectedWeek);
+    return monthFilteredFeedback.filter(
+      (item) => getWeekNumberInMonth(item.responseAt || item.sentAt) === targetW
+    );
+  }, [monthFilteredFeedback, selectedWeek]);
 
-  useEffect(() => { setPage(1); }, [feedback, filterMode]);
+  useEffect(() => { setPage(1); }, [displayedFeedback]);
   const totalPages = Math.max(1, Math.ceil(displayedFeedback.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const pageFeedback = isPrinting ? displayedFeedback : displayedFeedback.slice((currentPage - 1) * pageSize, currentPage * pageSize);
@@ -310,254 +325,143 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
       )}
 
       {/* CLEAN PANEL HEADER */}
-      <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100">
-        <div className="min-w-0">
-          <span className="flex items-center gap-1.5 text-rose-600 font-extrabold text-xs uppercase tracking-wider">
-            <AlertOctagon className="w-4 h-4 shrink-0" />
-            CẢNH BÁO &amp; PHẢN HỒI PHỤ HUYNH
-          </span>
-          <h2 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight mt-0.5">
-            Danh sách ý kiến đóng góp &amp; Đánh giá cần xử lý
-          </h2>
-        </div>
-
-        {/* Nút thu gọn / mở rộng */}
-        <div className="flex items-center gap-2 shrink-0 self-start md:self-center">
-          <button
-            type="button"
-            onClick={() => setIsCollapsed(!isCollapsed)}
-            className="inline-flex items-center justify-center gap-1.5 w-[118px] h-9 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 shadow-2xs transition-colors cursor-pointer shrink-0"
-            title={isCollapsed ? 'Mở rộng nhật ký phản hồi' : 'Thu gọn nhật ký phản hồi'}
-          >
-            {isCollapsed ? (
-              <>
-                <ChevronDown className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>Mở rộng</span>
-              </>
-            ) : (
-              <>
-                <ChevronUp className="w-4 h-4 text-slate-600 shrink-0" />
-                <span>Thu gọn lại</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {/* Dạng thu gọn (Mini Banner) */}
-      {isCollapsed && (
-        <div
-          onClick={() => setIsCollapsed(false)}
-          className="p-4 bg-slate-50/80 flex items-center justify-between gap-3 text-xs text-slate-700 cursor-pointer hover:bg-slate-100/80 transition-colors"
-          title="Bấm để mở rộng nhật ký phản hồi"
-        >
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="font-bold text-slate-900 bg-white px-2.5 py-1 rounded-md border border-slate-200 shadow-2xs">
-              📋 {feedback.length} phản hồi ghi nhận
-            </span>
-            {urgentCount > 0 && (
-              <span className="font-bold text-rose-900 bg-rose-100/90 px-2.5 py-1 rounded-md border border-rose-200">
-                ⚠️ {urgentCount} phản hồi cần xử lý gấp (1–2★)
-              </span>
-            )}
+      <div className="p-4 sm:p-5 border-b border-slate-100 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
+              <AlertOctagon className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>Xử lý phản hồi phụ huynh</span>
+            </h2>
+            <p className="text-[11.5px] text-slate-500 mt-0.5 truncate">
+              Theo bộ lọc: <span className="font-semibold text-slate-700">{filterSummary || baseMonthLabel}</span>
+              {selectedWeekInfo ? ` · ${selectedWeekInfo.label} (${selectedWeekInfo.shortRange})` : ''} ({displayedFeedback.length} phản hồi)
+            </p>
           </div>
-        </div>
-      )}
 
-      {/* Dạng mở rộng: Toàn bộ công cụ và bảng phản hồi */}
-      {!isCollapsed && (
-        <div className="p-4 sm:p-5">
-          {/* SENDER GOOGLE ACCOUNT CONNECTION STRIP */}
-          <div className="mb-4 bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between flex-wrap gap-2 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <Mail className="w-4 h-4 text-rose-600 shrink-0" />
-              <span className="font-bold text-slate-700">Tài khoản gửi chính thức:</span>
-              <span className="font-mono font-bold text-slate-900 bg-white border border-slate-200 px-2 py-0.5 rounded">
-                {TARGET_SENDER_EMAIL}
-              </span>
-            </div>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              disabled={displayedFeedback.length === 0}
+              onClick={() => setShowSheetSyncModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer shadow-2xs shrink-0"
+              title='Tạo hoặc cập nhật báo cáo xử lý phản hồi phụ huynh sang file "Xử lý vi phạm" → tab "Xử lý Phản hồi của phụ huynh"'
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+              <span>Tạo báo cáo xử lý trên Google Sheet</span>
+            </button>
 
-            <div className="flex items-center gap-2.5">
-              {currentUser && hasToken ? (
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-emerald-800 font-bold bg-emerald-100/80 border border-emerald-300 px-2.5 py-1 rounded-lg">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Đã kết nối: <strong>{currentUser.email}</strong></span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleLogoutGoogle}
-                    className="text-slate-500 hover:text-rose-600 font-semibold px-2 py-1 rounded border border-slate-200 hover:bg-white text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
-                    title="Đăng xuất để đổi tài khoản Google khác"
+            {currentSyncMeta?.syncedAt && syncConfig.spreadsheetId && (() => {
+              const tabUrl =
+                currentSyncMeta.sheetId !== undefined && currentSyncMeta.sheetId > 0
+                  ? `https://docs.google.com/spreadsheets/d/${syncConfig.spreadsheetId}/edit#gid=${currentSyncMeta.sheetId}`
+                  : `https://docs.google.com/spreadsheets/d/${syncConfig.spreadsheetId}/edit`;
+              return (
+                <div className="inline-flex flex-wrap items-center gap-2">
+                  <a
+                    href={tabUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-bold transition-colors shrink-0"
                   >
-                    <LogOut className="w-3 h-3" />
-                    <span>Đổi tài khoản</span>
-                  </button>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>Mở Google Sheet kỳ này</span>
+                  </a>
+                  <span className="text-[11px] font-mono text-emerald-700 bg-emerald-50/70 px-2 py-1 rounded-md border border-emerald-200 whitespace-nowrap">
+                    Đồng bộ: {currentSyncMeta.syncedAt}
+                  </span>
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleLoginGoogle}
-                  disabled={isAuthLoading}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-bold text-slate-800 flex items-center gap-2 shadow-2xs transition-all disabled:opacity-60 cursor-pointer"
-                >
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 48 48">
-                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
-                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
-                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
-                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
-                  </svg>
-                  <span>{isAuthLoading ? 'Đang kết nối Google…' : `Đăng nhập ${TARGET_SENDER_EMAIL}`}</span>
-                </button>
-              )}
+              );
+            })()}
+
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold transition-colors cursor-pointer shadow-2xs shrink-0"
+                title="Tải lại ngay lập tức dữ liệu mới nhất từ Google Sheets"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-slate-600" />
+                <span>Làm mới</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Bộ lọc 4 Tuần trong tháng (theo tháng đang chọn ở bộ lọc trên) */}
+        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Bộ lọc theo tuần trong tháng">
+              <span className="font-bold text-slate-500 uppercase text-[10.5px] tracking-wider mr-0.5">
+                Tuần:
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedWeek('all')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                  selectedWeek === 'all'
+                    ? 'bg-[#1A3A5C] text-white border-[#1A3A5C]'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Cả tháng ({monthFilteredFeedback.length})
+              </button>
+              {monthWeeks.map((w) => {
+                const wKey = String(w.weekNumber) as '1' | '2' | '3' | '4';
+                const active = selectedWeek === wKey;
+                const count = weekCounts[wKey] || 0;
+                return (
+                  <button
+                    key={w.weekNumber}
+                    type="button"
+                    onClick={() => setSelectedWeek(wKey)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1B5EA6] text-white border-[#1B5EA6] shadow-2xs'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                    title={w.shortRange ? `${w.label}: ${w.shortRange}` : w.label}
+                  >
+                    <span>{w.label}</span>
+                    {w.shortRange && (
+                      <span className={`ml-1 text-[10.5px] ${active ? 'text-sky-100' : 'text-slate-400'}`}>
+                        ({w.shortRange})
+                      </span>
+                    )}
+                    <span className={`ml-1 font-mono text-[11px] ${active ? 'text-white font-bold' : 'text-slate-600 font-bold'}`}>
+                      · {count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
-
-          {/* Quick Filters Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-            <div className="flex items-center flex-wrap gap-2">
-          {/* Quick Filters */}
-          <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 border border-slate-200">
-            <button
-              type="button"
-              onClick={() => setFilterMode('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                filterMode === 'all'
-                  ? 'bg-white text-slate-900 shadow-2xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900 cursor-pointer'
-              }`}
-            >
-              Tất cả ({feedback.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterMode('urgent')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                filterMode === 'urgent'
-                  ? 'bg-rose-600 text-white shadow-xs font-extrabold'
-                  : 'text-rose-700 hover:bg-rose-50 cursor-pointer'
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${urgentCount > 0 ? 'bg-rose-400 animate-pulse' : 'bg-slate-300'}`} />
-              <span>Xử lý gấp 1–2★</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                filterMode === 'urgent' ? 'bg-white/20 text-white' : 'bg-rose-100 text-rose-800'
-              }`}>
-                {urgentCount}
-              </span>
-            </button>
-
-            {unprocessedCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setFilterMode('unprocessed')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  filterMode === 'unprocessed'
-                    ? 'bg-amber-600 text-white shadow-xs font-extrabold'
-                    : 'text-amber-800 hover:bg-amber-50 cursor-pointer'
-                }`}
-                title="Lọc các phản hồi đánh giá ít sao chưa có phương án xử lý hoặc chưa hoàn thành"
-              >
-                <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
-                <span>Chưa xử lý</span>
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                  filterMode === 'unprocessed' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-900'
-                }`}>
-                  {unprocessedCount}
-                </span>
-              </button>
-            )}
-
-            {resolvedCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setFilterMode('resolved')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  filterMode === 'resolved'
-                    ? 'bg-teal-600 text-white shadow-xs font-extrabold'
-                    : 'text-teal-800 hover:bg-teal-50 cursor-pointer'
-                }`}
-                title="Lọc các ca phản hồi đã hoàn tất xử lý và có kết quả ghi nhận"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 text-teal-500" />
-                <span>Đã xử lý</span>
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                  filterMode === 'resolved' ? 'bg-white/20 text-white' : 'bg-teal-100 text-teal-900'
-                }`}>
-                  {resolvedCount}
-                </span>
-              </button>
-            )}
-
-            {sentCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setFilterMode('sent')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  filterMode === 'sent'
-                    ? 'bg-emerald-600 text-white shadow-xs font-extrabold'
-                    : 'text-emerald-700 hover:bg-emerald-50 cursor-pointer'
-                }`}
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Đã gửi mail ({sentCount})</span>
-              </button>
-            )}
-          </div>
-
-          {/* Quick link to Incident Resolution Sheet (GID 206722729) */}
-          <a
-            href={INCIDENT_SHEET_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-blue-300 bg-blue-50/90 hover:bg-blue-100 text-blue-800 text-xs font-bold transition-all cursor-pointer shadow-2xs"
-            title="Mở Google Sheet theo dõi tiến độ xử lý và phương án giải quyết (GID 206722729)"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
-            <span className="hidden sm:inline">Sheet Xử Lý (GID 206722729)</span>
-            <span className="sm:hidden">Sheet 206722729</span>
-            <ExternalLink className="w-3 h-3 text-blue-500" />
-          </a>
-
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={onRefresh}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition-all cursor-pointer shadow-2xs"
-              title="Tải lại ngay lập tức dữ liệu mới nhất từ Google Sheets"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-slate-600" />
-              <span>Làm mới</span>
-            </button>
-          )}
-
-          <button type="button" className="export-button" onClick={onExportCsv}>
-            Xuất CSV đã lọc
-          </button>
         </div>
       </div>
 
+      {/* Bảng phản hồi */}
+      <div className="p-4 sm:p-5">
       {displayedFeedback.length > 0 ? (
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th className="col-compact">Thời gian</th>
-                <th className="col-customer">Phụ huynh / Học viên</th>
-                <th className="col-facility">Cơ sở</th>
-                <th className="col-subject">Môn</th>
-                <th className="col-rating">Rating</th>
-                <th className="col-detail">Nội dung phản hồi</th>
-                <th style={{ minWidth: '180px' }}>Phương án xử lý</th>
-                <th style={{ minWidth: '190px' }}>Tình trạng xử lý</th>
-                <th className="col-action" style={{ minWidth: '260px' }}>
-                  Bộ phận xử lý &amp; Gửi Email Nhắc Nhở
+                <th className="col-date w-[8%] text-center">Ngày</th>
+                <th className="col-customer w-[12%] text-left">Học viên</th>
+                <th className="col-facility w-[9%] text-center">Cơ sở</th>
+                <th className="col-subject w-[5%] text-center">Môn</th>
+                <th className="col-rating w-[6%] text-center">Rating</th>
+                <th className="col-detail w-[19%] text-left">Nội dung phản hồi</th>
+                <th className="col-solution w-[13%] text-left">Phương án xử lý</th>
+                <th className="col-status w-[12%] text-left">Tình trạng xử lý</th>
+                <th className="col-action w-[16%] text-left">
+                  Bộ phận &amp; Gửi Email
                 </th>
               </tr>
             </thead>
             <tbody>
-              {pageFeedback.map((item) => {
+              {pageFeedback.map((item, idx) => {
                 const rowKey = getRowKey(item);
+                const reactKey = `${effectiveMonthKey}|w${selectedWeek}|p${currentPage}|${idx}|${rowKey}`;
                 const isUrgent = item.rating === 1 || item.rating === 2;
                 const sentInfo = sentRecords[rowKey];
                 const defaultDeptId = getDefaultDepartmentId(item.subject);
@@ -565,7 +469,7 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
 
                 return (
                   <tr
-                    key={rowKey}
+                    key={reactKey}
                     className={`transition-colors ${
                       sentInfo
                         ? 'bg-emerald-50/50 hover:bg-emerald-50/80 border-l-4 border-l-emerald-500'
@@ -574,19 +478,14 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
                           : 'hover:bg-slate-50/50'
                     }`}
                   >
-                    <td className="col-compact font-mono text-xs">
-                      {formatDate(item.responseAt, true)}
+                    <td className="col-date text-slate-600 font-medium text-[11.5px] whitespace-nowrap">
+                      {formatDate(item.responseAt || item.sentAt, false)}
                     </td>
 
                     <td className="col-customer">
                       <div className="font-extrabold text-slate-900 text-xs">
-                        {item.customer || item.student}
+                        {item.student || item.customer}
                       </div>
-                      {item.customer && item.student && item.customer !== item.student && (
-                        <div className="text-[11px] text-slate-500">
-                          Bé: {item.student}
-                        </div>
-                      )}
                       {sentInfo && (
                         <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-700 bg-emerald-100/80 border border-emerald-300 px-1.5 py-0.2 rounded-md mt-1">
                           <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
@@ -704,46 +603,45 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
                             </div>
                           </div>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                            Đạt (Hài lòng)
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                            Góp ý cần lưu ý
                           </span>
                         )
                       )}
                     </td>
 
                     {/* Column: Bộ phận xử lý & Nút gửi email */}
-                    <td className="col-action py-3 px-3">
+                    <td className="col-action py-2.5 px-2">
                       {sentInfo ? (
                         <div className="space-y-1.5 select-none">
-                          <div className="flex items-center gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <div
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-extrabold text-xs shadow-xs shrink-0"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 text-white font-extrabold text-[11px] shadow-xs"
                               title={`Email đã được gửi đến ${sentInfo.departmentName} (${sentInfo.toEmail}) lúc ${formatDate(new Date(sentInfo.sentAt), true)}.`}
                             >
-                              <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+                              <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />
                               <span>ĐÃ GỬI ({sentInfo.departmentName})</span>
                             </div>
                             <button
                               type="button"
                               onClick={() => handleOpenEmailModal(item, rowKey)}
-                              className="px-2 py-1 text-[11px] font-bold text-slate-500 hover:text-rose-600 hover:bg-slate-100 rounded-md border border-slate-200 transition-colors cursor-pointer"
+                              className="px-2 py-0.5 text-[10.5px] font-bold text-slate-500 hover:text-rose-600 hover:bg-slate-100 rounded-md border border-slate-200 transition-colors cursor-pointer"
                               title="Bấm để gửi lại hoặc gửi thêm cho bộ phận khác"
                             >
                               Gửi lại
                             </button>
                           </div>
-                          <div className="text-[11px] text-emerald-800 font-medium flex items-center gap-1 pl-0.5">
-                            <span className="font-bold">✓ Lúc {formatDate(new Date(sentInfo.sentAt), true)}</span>
-                            <span className="text-slate-400">·</span>
-                            <span className="truncate max-w-[170px] font-mono text-[10.5px]" title={sentInfo.toEmail}>({sentInfo.toEmail})</span>
+                          <div className="text-[10.5px] text-emerald-800 font-medium leading-tight">
+                            <span className="font-bold">✓ {formatDate(new Date(sentInfo.sentAt), true)}</span>{' '}
+                            <span className="font-mono text-[10px] text-slate-500 break-all">({sentInfo.toEmail})</span>
                           </div>
                         </div>
                       ) : (
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <div className="flex flex-col gap-1.5">
                           <select
                             value={currentDeptId}
                             onChange={(e) => handleDepartmentChange(rowKey, e.target.value)}
-                            className="text-xs bg-white border border-slate-300 rounded-lg px-2 py-1.5 text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-rose-500 shrink-0 max-w-[190px]"
+                            className="w-full text-[11px] bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-900 font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
                             title="Chọn bộ phận phụ trách"
                           >
                             {DEPARTMENTS.map((dept) => (
@@ -753,12 +651,12 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
                             ))}
                           </select>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
                               disabled={sendingRowKey === rowKey}
                               onClick={() => handleDirectSend(item, rowKey)}
-                              className={`px-3 py-1.5 text-xs font-black text-white rounded-lg shadow-2xs hover:shadow-xs transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer ${
+                              className={`flex-1 px-2.5 py-1 text-[11px] font-black text-white rounded-lg shadow-2xs hover:shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer ${
                                 sendingRowKey === rowKey
                                   ? 'bg-rose-400 opacity-80 cursor-wait'
                                   : isUrgent
@@ -769,7 +667,7 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
                             >
                               {sendingRowKey === rowKey ? (
                                 <>
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <Loader2 className="w-3 h-3 animate-spin" />
                                   <span>Đang gửi…</span>
                                 </>
                               ) : (
@@ -783,7 +681,7 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
                             <button
                               type="button"
                               onClick={() => handleOpenEmailModal(item, rowKey)}
-                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg border border-slate-200 transition-colors cursor-pointer shrink-0"
                               title="Xem trước nội dung email hoặc tùy chỉnh ghi chú trước khi gửi"
                             >
                               <Eye className="w-3.5 h-3.5" />
@@ -812,8 +710,7 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
           <button type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>Sau</button>
         </div>
       </nav>}
-        </div>
-      )}
+      </div>
 
       {/* Confirmation & Email Sending Modal */}
       {activeModalItem && (
@@ -824,6 +721,30 @@ export const FeedbackTable: React.FC<FeedbackTableProps> = ({ feedback, onExport
           onSuccess={handleSendSuccess}
         />
       )}
+
+      {/* Sync to Google Sheet ("Xử lý vi phạm" -> "Xử lý Phản hồi của phụ huynh") */}
+      <ParentFeedbackSyncModal
+        isOpen={showSheetSyncModal}
+        onClose={() => setShowSheetSyncModal(false)}
+        items={displayedFeedback}
+        periodCode={effectivePeriodCode}
+        periodLabel={effectivePeriodLabel}
+        filterSummary={
+          selectedWeekInfo
+            ? `${filterSummary || baseMonthLabel} · ${selectedWeekInfo.label} (${selectedWeekInfo.shortRange})`
+            : filterSummary
+        }
+        resolveDepartmentName={(item) => {
+          const rKey = getRowKey(item);
+          const deptId = rowDepartments[rKey] || getDefaultDepartmentId(item.subject);
+          return DEPARTMENTS.find((d) => d.id === deptId)?.name || DEPARTMENTS[0].name;
+        }}
+        config={syncConfig}
+        onConfigUpdated={(nextCfg) => setSyncConfig(nextCfg)}
+        onSyncCompleted={(_res: ParentFeedbackSyncResult) => {
+          setSyncConfig(loadParentFeedbackSyncConfig());
+        }}
+      />
     </section>
   );
 };
