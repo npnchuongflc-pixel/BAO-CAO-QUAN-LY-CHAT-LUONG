@@ -157,7 +157,9 @@ export const TeacherViolationDetailModal: React.FC<TeacherViolationDetailModalPr
     const severeCount = teacherAuditsInPeriod.filter((i) => i.isSevere).length;
     const handledCount = violationItems.filter((i) => i.status === 'Đã xử lý').length;
     const pendingCount = violationItems.filter((i) => i.status !== 'Đã xử lý').length;
-    const remindedCount = teacherAuditsInPeriod.filter((i) => i.emailSent === 'Đã gửi' || i.emailSent?.toLowerCase().includes('gửi')).length;
+    const remindedCount = teacherAuditsInPeriod.filter(
+      (i) => Boolean(i.emailSent && i.emailSent !== 'Chưa chọn' && i.emailSent !== 'Chưa rõ')
+    ).length;
     const violationRate = totalAudits > 0 ? ((violationCount / totalAudits) * 100).toFixed(1) : '0';
 
     // Group categories
@@ -288,7 +290,7 @@ export const TeacherViolationDetailModal: React.FC<TeacherViolationDetailModalPr
             <div className="bg-blue-50/70 p-2.5 rounded-xl border border-blue-200/80 flex items-center justify-between">
               <span className="text-blue-800 font-medium flex items-center gap-1">
                 <Mail className="w-3.5 h-3.5 text-blue-600" />
-                Số lượt nhắc nhở:
+                Đã chọn phương án:
               </span>
               <strong className="text-blue-900 font-extrabold text-sm">{teacherProfile.remindedCount} lượt</strong>
             </div>
@@ -518,7 +520,12 @@ export const TeacherViolationDetailModal: React.FC<TeacherViolationDetailModalPr
                       </div>
                       {item.cameraOrClass && (
                         <div className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[140px]" title={item.cameraOrClass}>
-                          Lớp/Cam: {item.cameraOrClass}
+                          Cam: {item.cameraOrClass}
+                        </div>
+                      )}
+                      {(item.actualStudents !== null || item.plannedStudents !== null) && (
+                        <div className="text-[10.5px] text-slate-400 font-mono tabular-nums mt-0.5">
+                          HV: {item.actualStudents ?? '--'}/{item.plannedStudents ?? '--'}
                         </div>
                       )}
                     </td>
@@ -581,10 +588,9 @@ export const TeacherViolationDetailModal: React.FC<TeacherViolationDetailModalPr
                       >
                         {item.status || 'Đang chờ'}
                       </span>
-                      {item.emailSent === 'Đã gửi' || item.emailSent?.toLowerCase().includes('gửi') ? (
-                        <div className="text-[10px] text-blue-700 font-semibold mt-1 flex items-center justify-center gap-0.5" title="Đã gửi email nhắc nhở cho giáo viên">
-                          <Mail className="w-2.5 h-2.5 text-blue-600" />
-                          <span>Đã gửi mail</span>
+                      {item.emailSent && item.emailSent !== 'Chưa chọn' && item.emailSent !== 'Chưa rõ' ? (
+                        <div className="text-[10px] text-blue-700 font-semibold mt-1" title={item.emailSent}>
+                          {item.emailSent}
                         </div>
                       ) : null}
                     </td>

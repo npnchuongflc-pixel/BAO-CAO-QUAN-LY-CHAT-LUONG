@@ -197,12 +197,10 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
 
   const selectedMonthKey = useMemo(() => {
     if (filters.start === 'all' || filters.end === 'all') return 'all';
-    if (filters.start && /^\d{4}-\d{2}/.test(filters.start)) {
-      return filters.start.slice(0, 7);
-    }
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  }, [filters.start, filters.end]);
+    const matched = monthOptions.find((m) => m.start === filters.start && m.end === filters.end);
+    if (matched) return matched.value;
+    return 'custom';
+  }, [filters.start, filters.end, monthOptions]);
 
   const handleSelectMonth = useCallback((monthKey: string) => {
     if (monthKey === 'all') {
@@ -615,10 +613,16 @@ export default function SurveyReport({ refreshKey, onSyncStatus }: SurveyReportP
   }, [data, filters]);
 
   const selectedPeriodLabel = useMemo(() => {
-    return selectedMonthKey === 'all'
-      ? 'Toàn bộ thời gian'
-      : monthOptions.find((m) => m.value === selectedMonthKey)?.label || selectedMonthKey;
-  }, [selectedMonthKey, monthOptions]);
+    if (selectedMonthKey === 'all') return 'Toàn bộ thời gian';
+    if (selectedMonthKey === 'custom') {
+      const fmtYmd = (s: string) => {
+        const p = s.split('-');
+        return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : s;
+      };
+      return `Từ ${fmtYmd(filters.start)} đến ${fmtYmd(filters.end)}`;
+    }
+    return monthOptions.find((m) => m.value === selectedMonthKey)?.label || selectedMonthKey;
+  }, [selectedMonthKey, monthOptions, filters.start, filters.end]);
 
   const activeFilterSummary = useMemo(() => {
     const facLabel = filters.facility === 'Tất cả' ? 'Tất cả cơ sở' : `Cơ sở ${filters.facility}`;

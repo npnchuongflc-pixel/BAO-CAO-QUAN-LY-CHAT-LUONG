@@ -140,11 +140,20 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
               <span className="text-[11px] text-slate-500 block">Kỳ / Tháng đánh giá</span>
               <strong className="text-xs text-slate-800">Tháng {item.month}</strong>
+              {item.emailSent && item.emailSent !== 'Chưa chọn' && item.emailSent !== 'Chưa rõ' && (
+                <div className="text-[11px] text-[#1B5EA6] font-semibold mt-0.5">
+                  Phương án: {item.emailSent}
+                </div>
+              )}
             </div>
 
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-              <span className="text-[11px] text-slate-500 block">Gửi thông báo mail</span>
-              <strong className="text-xs text-slate-800">{item.emailSent}</strong>
+              <span className="text-[11px] text-slate-500 block">Sĩ số Học viên (Thực tế / Dự kiến)</span>
+              <strong className="text-xs text-slate-800 font-mono tabular-nums">
+                {item.actualStudents !== null || item.plannedStudents !== null
+                  ? `${item.actualStudents ?? '--'} / ${item.plannedStudents ?? '--'} HV`
+                  : 'Chưa ghi nhận'}
+              </strong>
             </div>
           </div>
 
@@ -220,9 +229,15 @@ export const AuditDetailModal: React.FC<AuditDetailModalProps> = ({
 
               {item.evaluatorNote && (
                 <div className="p-3 bg-white/90 rounded-lg border border-rose-100 text-xs text-slate-800 italic">
-                  <strong>Ghi chú từ CTV/Giám sát:</strong> "{item.evaluatorNote}"
+                  <strong>Ghi chú từ giám sát:</strong> &ldquo;{item.evaluatorNote}&rdquo;
                 </div>
               )}
+            </div>
+          )}
+
+          {!isViolation && item.evaluatorNote && (
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-700">
+              <strong>Ghi chú ca dạy:</strong> &ldquo;{item.evaluatorNote}&rdquo;
             </div>
           )}
         </div>

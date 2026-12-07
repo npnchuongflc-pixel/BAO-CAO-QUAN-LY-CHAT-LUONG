@@ -247,54 +247,79 @@ export type Part1DrilldownState =
   | null;
 
 // -------------------------------------------------------------
-// TEACHING QUALITY MONITORING TYPES (Google Sheet gid=282336280)
+// TEACHING QUALITY MONITORING TYPES (Google Sheet gid=282336280 - 25 columns A..Y)
 // -------------------------------------------------------------
+
+export type TeachingViolationHandlingStatus = 'Chưa xử lý' | 'Đang xử lý' | 'Đã xử lý';
+
+export interface TeachingViolationResolutionRecord {
+  recordKey: string;
+  dateStr: string;
+  month: string;
+  facility: string;
+  teacherName: string;
+  subject: string;
+  violationName: string;
+  violationCategory: string;
+  isSevere: boolean;
+  status: TeachingViolationHandlingStatus;
+  handlingMethod: string;
+  note: string;
+  resolvedAt: string; // dd/MM/yyyy HH:mm or ISO string
+  resolvedBy: string;
+  updatedAt: string;
+}
 
 export interface TeachingAuditItem {
   id: string;
-  dayOfWeek: string; // Thứ
-  evaluator: string; // Người thực hiện đánh giá
-  facility: string; // Cơ sở đánh giá
-  cameraOrClass: string; // Lớp/ tên Camera
-  teacherName: string; // Họ và tên GV
-  date: Date | null; // Ngày đánh giá
+  recordKey: string; // Khóa định danh ổn định để lưu tiến độ xử lý vi phạm
+  dayOfWeek: string; // Thứ (suy ra từ Ngày đánh giá)
+  evaluator: string; // A (0): Người thực hiện đánh giá
+  facility: string; // B (1): Cơ sở đánh giá
+  plannedStudents: number | null; // C (2): SL HV
+  actualStudents: number | null; // D (3): Số lượng HV thực tế
+  cameraOrClass: string; // E (4): TÊN CAMERA
+  teacherName: string; // F (5): Họ và tên GV
+  date: Date | null; // G (6): Ngày đánh giá
   dateStr: string; // Chuỗi ngày dd/MM/yyyy
-  teacherRank: string; // Bậc GV (Bậc 01, Bậc 02, Bậc 03...)
-  startTime: string; // Thời gian bắt đầu
-  endTime: string; // Thời gian kết thúc
-  shiftCount: number; // Số ca (1, 2)
-  uniform: string; // Đồng phục/ Tác Phong
-  first15m: string; // 15p đầu giờ
-  classMgmt: string; // Quản lớp - đảm bảo trật tự
-  handover: string; // Giao ca
-  deviceUsage: string; // Sử dụng điện thoại/laptop
-  endShift: string; // Kết ca
-  result: 'Tốt' | 'Vi phạm'; // Kết quả
-  violationName: string; // Lỗi vi phạm (e.g. Đến trễ, Sử dụng điện thoại...)
-  violationCategory: string; // Phân loại lỗi vi phạm (e.g. 15 phút đầu giờ, Thiết bị...)
-  status: string; // Trạng thái (Không vi phạm, Đã xử lý, Chưa xử lý, Xác nhận lại)
-  resolutionDate: Date | null; // Ngày xử lý
+  teacherRank: string; // H (7): Bậc GV
+  startTime: string; // I (8): Thời gian bắt đầu
+  endTime: string; // J (9): Thời gian kết thúc
+  shiftCount: number; // K (10): Số ca
+  uniform: string; // L (11): Đồng phục/ Tác Phong
+  first15m: string; // M (12): 15p đầu giờ
+  classMgmt: string; // N (13): Quản lớp - đảm bảo trật tự lớp học
+  handover: string; // O (14): Giao ca
+  deviceUsage: string; // P (15): Sử dụng điện thoại/laptop
+  endShift: string; // Q (16): Kết ca
+  result: 'Tốt' | 'Vi phạm'; // R (17): Kết quả
+  violationName: string; // S (18): Lỗi vi phạm
+  violationCategory: string; // T (19): Phân loại lỗi vi phạm
+  status: string; // Trạng thái xử lý (Không vi phạm | Chưa xử lý | Đang xử lý | Đã xử lý)
+  resolutionDate: Date | null; // Ngày cập nhật xử lý (nếu đã lưu)
   resolutionDateStr: string;
-  month: string; // Tháng (01/2026, 02/2026...)
-  resolutionDuration: string; // Thời lượng xử lý
-  evidenceImage: string; // Link ảnh vi phạm
-  isSevere: boolean; // Tình huống nghiêm trọng
-  subject: 'Cờ' | 'Vẽ' | 'Khác'; // Môn học
-  evaluatorNote: string; // CTV mô tả lỗi vi phạm
-  detailedViolation: string; // Lỗi chi tiết
-  emailSent: string; // Gửi mail (Đã gửi / Chưa gửi)
+  month: string; // U (20): Tháng (01/2026..12/2026, tự suy từ ngày nếu trống)
+  resolutionDuration: string;
+  evidenceImage: string; // V (21): Link ảnh vi phạm
+  isSevere: boolean; // W (22): Tình huống nghiêm trọng
+  subject: 'Cờ' | 'Vẽ' | 'Khác'; // X (23): Môn học (suy từ Cơ sở/Camera nếu trống)
+  evaluatorNote: string; // Y (24): Ghi chú
+  detailedViolation: string; // Chi tiết lỗi bổ sung
+  emailSent: string; // Nhắc nhở / gửi thông báo (nếu có)
 }
 
 export interface TeachingFilterState {
   month: string; // 'all' or '01/2026', '02/2026'..., or 'current' for current month
+  week?: 'all' | '1' | '2' | '3' | '4'; // Lọc theo tuần 1..4 trong tháng
+  selectedDate?: string; // YYYY-MM-DD (lọc theo 1 ngày cụ thể)
   dateMode?: 'all' | 'current-month' | 'custom-range'; // date filter mode
   startDate?: string; // YYYY-MM-DD
   endDate?: string; // YYYY-MM-DD
   subject: string; // 'all' | 'Cờ' | 'Vẽ'
   facility: string; // 'all' | facility name
-  teacherRank: string; // 'all' | 'Bậc 01' | 'Bậc 02' | 'Bậc 03'
+  teacherRank: string; // 'all' | 'Bậc 01' | 'Bậc 02' | 'Bậc 03'...
   result: string; // 'all' | 'Tốt' | 'Vi phạm'
-  status: string; // 'all' | 'Đã xử lý' | 'Chưa xử lý' | 'Xác nhận lại' | 'Không vi phạm'
+  status: string; // 'all' | 'Đã xử lý' | 'Đang xử lý' | 'Chưa xử lý' | 'Không vi phạm'
   evaluator: string; // 'all' | evaluator name
   searchTeacher: string;
   searchFacility: string;
@@ -308,6 +333,8 @@ export interface CriteriaBreakdown {
   iconName: string;
   totalAudits: number;
   goodCount: number;
+  mediumCount: number;
+  weakCount: number;
   violationCount: number;
   complianceRate: number;
   description: string;
@@ -328,10 +355,17 @@ export interface FacilityTeachingRank {
   totalShifts: number;
   goodShifts: number;
   violationShifts: number;
+  violationAudits: number;
   complianceRate: number;
   violationRate: number;
   severeCount: number;
   pendingCount: number;
+  handledCount: number;
+  uniqueTeachersCount: number;
+  violatingTeachersCount: number;
+  plannedStudentsTotal: number;
+  actualStudentsTotal: number;
+  topCategories: string[];
   status: 'Tốt' | 'Cần cải thiện' | 'Cảnh báo';
   rank: number;
 }
@@ -344,6 +378,7 @@ export interface TeacherTeachingRank {
   totalShifts: number;
   goodShifts: number;
   violationShifts: number;
+  violationAudits: number;
   complianceRate: number;
   severeCount: number;
   facilities: string[];
@@ -363,13 +398,13 @@ export interface MonthlyTeachingTrend {
 }
 
 export interface DailyAuditTrend {
-  dayKey: string; // e.g. '2026-08-01'
-  dayLabel: string; // e.g. '1 thg 8'
+  dayKey: string; // e.g. '2026-12-01'
+  dayLabel: string; // e.g. '1 thg 12'
   dayNum: number;
   good: number; // Không vi phạm
   handled: number; // Đã xử lý
   pending: number; // Chưa xử lý
-  nullCount: number; // null / khác
+  nullCount: number; // Đang xử lý / khác
   total: number;
 }
 
@@ -385,9 +420,17 @@ export interface TeacherViolationRow {
   teacherName: string;
   teacherRank: string;
   subject: string;
+  facilities: string[];
   violations: number;
+  severeCount: number;
+  handledCount: number;
+  pendingCount: number;
   totalAudits: number;
+  totalShifts: number;
   violationRate: number;
+  reViolationCount: number;
+  topCategory: string;
+  lastViolationDate: string;
   percentScore: number;
   diff: string;
 }
@@ -395,9 +438,14 @@ export interface TeacherViolationRow {
 export interface FacilityViolationComboItem {
   facility: string;
   totalAudits: number;
+  totalShifts: number;
   violations: number;
   violationRate: number;
   severeCount: number;
+  handledCount: number;
+  pendingCount: number;
+  violatingTeachersCount: number;
+  topCategory: string;
 }
 
 export interface StatusDistributionItem {
@@ -417,13 +465,23 @@ export interface TeachingQualitySummary {
   complianceRate: number;
   violationRate: number;
   severeCount: number;
-  unwarnedCount: number; // Chưa nhắc nhở
-  remindedCount: number; // Số lượt nhắc nhở (Gửi email)
-  handledCount: number; // Đã xử lý
-  pendingCount: number; // Chưa xử lý
+  unwarnedCount: number;
+  remindedCount: number;
+  handledCount: number;
+  inProgressCount: number;
+  pendingCount: number;
   handledRate: number;
   uniqueTeachers: number;
   uniqueFacilities: number;
+  uniqueEvaluators: number;
+  plannedStudentsTotal: number;
+  actualStudentsTotal: number;
+  attendancePairedCount: number;
+  attendancePairedPlannedTotal: number;
+  attendancePairedActualTotal: number;
+  attendanceRate: number | null;
+  avgPlannedPerShift: number | null;
+  avgActualPerShift: number | null;
   criteria: CriteriaBreakdown[];
   topViolations: ViolationCategoryStat[];
   facilityRanks: FacilityTeachingRank[];
@@ -434,6 +492,28 @@ export interface TeachingQualitySummary {
   teacherViolationsList: TeacherViolationRow[];
   facilityViolationsCombo: FacilityViolationComboItem[];
   statusDistribution: StatusDistributionItem[];
+  evaluatorStats: Array<{
+    evaluator: string;
+    audits: number;
+    shifts: number;
+    violations: number;
+    severeCount: number;
+    complianceRate: number;
+  }>;
+  weekdayStats: Array<{
+    code: string;
+    label: string;
+    order: number;
+    audits: number;
+    violations: number;
+    violationRate: number;
+  }>;
+  rankStats: Array<{
+    rank: string;
+    audits: number;
+    violations: number;
+    violationRate: number;
+  }>;
   delta: {
     shiftsDelta: number;
     violationsDelta: number;

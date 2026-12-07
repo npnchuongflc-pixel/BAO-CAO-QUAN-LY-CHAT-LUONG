@@ -1,34 +1,22 @@
-import React, { lazy, Suspense, useState, useEffect, useMemo } from 'react';
-import {
-  Sparkles,
-  RotateCcw,
-  AlertCircle,
-  Award,
-  ShieldCheck,
-  Building,
-  CheckCircle2,
-  TrendingUp,
-  LayoutGrid,
-  BarChart3,
-  Trophy,
-  Table as TableIcon,
-  Brain,
-  ChevronRight,
-  Maximize2,
-  Video
-} from 'lucide-react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, RotateCcw } from 'lucide-react';
 import {
   TeachingAuditItem,
   TeachingFilterState,
-  TeachingQualitySummary
+  TeachingQualitySummary,
+  TeachingViolationResolutionRecord,
 } from '../../types';
 import {
+  applyViolationResolutions,
+  computeTeachingQualitySummary,
   fetchTeachingData,
   filterTeachingData,
-  computeTeachingQualitySummary,
 } from '../../services/teachingSheetService';
-import { LookerCameraReport } from './LookerCameraReport';
-import { TeachingFilters } from './TeachingFilters';
+import {
+  fetchTeachingResolutions,
+  saveTeachingResolution,
+} from '../../services/teachingResolutionService';
+import { CameraReportDashboard } from './CameraReportDashboard';
 import { TeachingKpiCards } from './TeachingKpiCards';
 import { TeachingCriteriaGrid } from './TeachingCriteriaGrid';
 import { TeachingCharts } from './TeachingCharts';
@@ -36,14 +24,31 @@ import { TeacherLeaderboard } from './TeacherLeaderboard';
 import { TeachingTable } from './TeachingTable';
 import { AuditDetailModal } from './AuditDetailModal';
 import { EvidenceModal } from './EvidenceModal';
-const TeachingAiModal = lazy(() => import('./TeachingAiModal').then(m => ({ default: m.TeachingAiModal })));
-const TeacherViolationDetailModal = lazy(() => import('./TeacherViolationDetailModal').then(m => ({ default: m.TeacherViolationDetailModal })));
-const CameraStatusReportModule = lazy(() => import('../../camera/CameraStatusReportModule').then(m => ({ default: m.CameraStatusReportModule })));
-const ClassroomReportModule = lazy(() => import('../../classroom/ClassroomReportModule').then(m => ({ default: m.ClassroomReportModule })));
 import { getCurrentMonthKey } from '../../utils/dateUtils';
+
+const TeachingAiModal = lazy(() =>
+  import('./TeachingAiModal').then((m) => ({ default: m.TeachingAiModal }))
+);
+const TeacherViolationDetailModal = lazy(() =>
+  import('./TeacherViolationDetailModal').then((m) => ({
+    default: m.TeacherViolationDetailModal,
+  }))
+);
+const CameraStatusReportModule = lazy(() =>
+  import('../../camera/CameraStatusReportModule').then((m) => ({
+    default: m.CameraStatusReportModule,
+  }))
+);
+const ClassroomReportModule = lazy(() =>
+  import('../../classroom/ClassroomReportModule').then((m) => ({
+    default: m.ClassroomReportModule,
+  }))
+);
 
 const INITIAL_FILTERS: TeachingFilterState = {
   month: 'current',
+  week: 'all',
+  selectedDate: undefined,
   subject: 'all',
   facility: 'all',
   teacherRank: 'all',
@@ -56,7 +61,13 @@ const INITIAL_FILTERS: TeachingFilterState = {
   onlyViolations: false,
 };
 
-type ReportViewMode = 'looker-camera' | 'camera-status' | 'classroom-report' | 'audit-log' | 'standards-6' | 'ranking';
+type ReportViewMode =
+  | 'looker-camera'
+  | 'camera-status'
+  | 'classroom-report'
+  | 'audit-log'
+  | 'standards-6'
+  | 'ranking';
 
 interface TeachingQualityTabProps {
   refreshKey?: number;
@@ -68,29 +79,46 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
   refreshKey = 0,
 }) => {
   const [rawData, setRawData] = useState<TeachingAuditItem[]>([]);
+  const [resolutions, setResolutions] = useState<
+    Map<string, TeachingViolationResolutionRecord>
+  >(() => new Map());
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<TeachingFilterState>(INITIAL_FILTERS);
   const [viewMode, setViewMode] = useState<ReportViewMode>('looker-camera');
-  const [currentMonthKey, setCurrentMonthKey] = useState<string>(() => getCurrentMonthKey());
+  const [currentMonthKey, setCurrentMonthKey] = useState<string>(() =>
+    getCurrentMonthKey()
+  );
 
   // Modals state
-  const [selectedAuditItem, setSelectedAuditItem] = useState<TeachingAuditItem | null>(null);
-  const [selectedTeacherNameForModal, setSelectedTeacherNameForModal] = useState<string | null>(null);
+  const [selectedAuditItem, setSelectedAuditItem] =
+    useState<TeachingAuditItem | null>(null);
+  const [selectedTeacherNameForModal, setSelectedTeacherNameForModal] =
+    useState<string | null>(null);
   const [evidenceUrl, setEvidenceUrl] = useState<string | null>(null);
   const [evidenceTitle, setEvidenceTitle] = useState<string>('');
   const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
 
-  // Load Data
+  // Load Data + Part 3 Violation Resolutions
   const loadData = async () => {
     setLoading(true);
     setError(null);
     try {
-      const items = await fetchTeachingData();
+      const [items, resMap] = await Promise.all([
+        fetchTeachingData(),
+        fetchTeachingResolutions(),
+      ]);
       setRawData(items);
-      // Chỗ nào không có giá trị thì cộng 0 vào không cộng 1
+      setResolutions(resMap);
+
       const totalShifts = items.reduce(
-        (sum, item) => sum + (typeof item.shiftCount === 'number' && !isNaN(item.shiftCount) && item.shiftCount > 0 ? item.shiftCount : 0),
+        (sum, item) =>
+          sum +
+          (typeof item.shiftCount === 'number' &&
+          !isNaN(item.shiftCount) &&
+          item.shiftCount > 0
+            ? item.shiftCount
+            : 0),
         0
       );
       try {
@@ -101,7 +129,9 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
       onUpdateTotalShifts?.(totalShifts);
     } catch (err: any) {
       console.error('Error fetching teaching sheet data:', err);
-      setError(err.message || 'Không thể kết nối đến Google Sheets Giám sát giảng dạy');
+      setError(
+        err.message || 'Không thể kết nối đến Google Sheets Giám sát giảng dạy'
+      );
     } finally {
       setLoading(false);
     }
@@ -130,10 +160,16 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
     };
   }, []);
 
+  // Merge raw 25-col rows with persisted Part 3 resolutions
+  const mergedData = useMemo(
+    () => applyViolationResolutions(rawData, resolutions),
+    [rawData, resolutions]
+  );
+
   // Filtered dataset
   const filteredData = useMemo(() => {
-    return filterTeachingData(rawData, filters, currentMonthKey);
-  }, [rawData, filters, currentMonthKey]);
+    return filterTeachingData(mergedData, filters, currentMonthKey);
+  }, [mergedData, filters, currentMonthKey]);
 
   // Computed summary metrics
   const summary: TeachingQualitySummary = useMemo(() => {
@@ -157,149 +193,179 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
     setSelectedTeacherNameForModal(teacherName);
   };
 
-  return (
-    <Suspense fallback={<div className="report-loading" role="status">Đang mở báo cáo…</div>}>
-    <div className="tab-view-wrapper min-h-screen bg-slate-50/60 pb-16">
-      {/* Loading & Error States */}
-      {loading && rawData.length === 0 && (
-        <div className="card panel p-12 text-center bg-white border border-slate-200/80 rounded-2xl shadow-sm space-y-4 my-6">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto animate-pulse">
-            <RotateCcw className="w-6 h-6 animate-spin" />
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-slate-800">
-              Đang Tải Dữ Liệu Kiểm Định Từ Google Sheets...
-            </h3>
-            <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              Hệ thống đang nạp và xử lý dữ liệu ca dạy từ tab Giám sát chất lượng (gid=282336280). Vui lòng đợi trong giây lát.
-            </p>
-          </div>
-        </div>
-      )}
+  const handleSaveResolution = async (
+    record: TeachingViolationResolutionRecord
+  ) => {
+    // Optimistically update local state so Part 1/2/3 & modals reflect changes immediately
+    setResolutions((prev) => {
+      const next = new Map(prev);
+      next.set(record.recordKey, record);
+      return next;
+    });
+    const saved = await saveTeachingResolution(record);
+    setResolutions((prev) => {
+      const next = new Map(prev);
+      next.set(saved.recordKey, saved);
+      return next;
+    });
+  };
 
-      {error && (
-        <div className="card panel p-6 bg-rose-50 border border-rose-200 rounded-2xl mb-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <AlertCircle className="w-6 h-6 text-rose-600" />
+  return (
+    <Suspense
+      fallback={
+        <div className="report-loading" role="status">
+          Đang mở báo cáo…
+        </div>
+      }
+    >
+      <div className="tab-view-wrapper min-h-screen bg-slate-50/60 pb-16">
+        {/* Loading & Error States */}
+        {loading && rawData.length === 0 && (
+          <div className="card panel p-12 text-center bg-white border border-slate-200/80 rounded-2xl shadow-sm space-y-4 my-6">
+            <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto animate-pulse">
+              <RotateCcw className="w-6 h-6 animate-spin" />
+            </div>
             <div>
-              <h4 className="font-bold text-sm text-rose-900">Không thể tải dữ liệu</h4>
-              <p className="text-xs text-rose-700 mt-0.5">{error}</p>
+              <h3 className="text-base font-bold text-slate-800">
+                Đang Tải Dữ Liệu Kiểm Định Từ Google Sheets...
+              </h3>
+              <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                Hệ thống đang nạp và xử lý dữ liệu ca dạy từ tab Đánh giá qua
+                Camera (25 cột dữ liệu). Vui lòng đợi trong giây lát.
+              </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={loadData}
-            className="px-4 py-2 bg-white hover:bg-rose-100 text-rose-800 text-xs font-bold rounded-xl border border-rose-300 transition-colors"
-          >
-            Thử kết nối lại
-          </button>
-        </div>
-      )}
+        )}
 
-      {/* VIEW 1: EXACT LOOKER STUDIO CAMERA REPORT */}
-      {rawData.length > 0 && viewMode === 'looker-camera' && (
-        <LookerCameraReport
-          summary={summary}
-          rawData={rawData}
-          filteredData={filteredData}
-          filters={filters}
-          onFilterChange={handleFilterChange}
-          onResetFilters={handleResetFilters}
-          onOpenEvidence={handleOpenEvidence}
-          onSelectTeacherModal={handleSelectTeacherModal}
-          onOpenAiModal={() => setIsAiModalOpen(true)}
-          onOpenClassroomReport={() => setViewMode('classroom-report')}
-          currentMonthKey={currentMonthKey}
-          onSwitchToCameraStatus={() => setViewMode('camera-status')}
-        />
-      )}
+        {error && (
+          <div className="card panel p-6 bg-rose-50 border border-rose-200 rounded-2xl mb-6 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <AlertCircle className="w-6 h-6 text-rose-600" />
+              <div>
+                <h4 className="font-bold text-sm text-rose-900">
+                  Không thể tải dữ liệu
+                </h4>
+                <p className="text-xs text-rose-700 mt-0.5">{error}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={loadData}
+              className="px-4 py-2 bg-white hover:bg-rose-100 text-rose-800 text-xs font-bold rounded-xl border border-rose-300 transition-colors"
+            >
+              Thử kết nối lại
+            </button>
+          </div>
+        )}
 
-      {/* VIEW: CLASSROOM SCHEDULE & TEACHER ALLOCATION REPORT (BAO-CAO-LOP-HOC) */}
-      {viewMode === 'classroom-report' && (
-        <ClassroomReportModule
-          onBack={() => setViewMode('looker-camera')}
-        />
-      )}
-
-      {/* VIEW: CAMERA HARDWARE, INCIDENTS & STORAGE REPORT */}
-      {viewMode === 'camera-status' && (
-        <CameraStatusReportModule
-          onBack={() => setViewMode('looker-camera')}
-        />
-      )}
-
-      {/* VIEW 2: DETAILED AUDIT LOG & DRIVE EVIDENCE TABLE */}
-      {rawData.length > 0 && viewMode === 'audit-log' && (
-        <div className="space-y-4">
-          <TeachingTable
-            items={filteredData}
-            onSelectItem={(item) => setSelectedAuditItem(item)}
+        {/* VIEW 1: 3-PART CAMERA MONITORING REPORT */}
+        {mergedData.length > 0 && viewMode === 'looker-camera' && (
+          <CameraReportDashboard
+            summary={summary}
+            rawData={mergedData}
+            filteredData={filteredData}
+            filters={filters}
+            resolutions={resolutions}
+            currentMonthKey={currentMonthKey}
+            onFilterChange={handleFilterChange}
+            onResetFilters={handleResetFilters}
+            onSaveResolution={handleSaveResolution}
+            onSelectTeacherModal={handleSelectTeacherModal}
+            onOpenAuditDetail={(item) => setSelectedAuditItem(item)}
             onOpenEvidence={handleOpenEvidence}
+            onOpenClassroomReport={() => setViewMode('classroom-report')}
+            onSwitchToCameraStatus={() => setViewMode('camera-status')}
           />
-        </div>
-      )}
+        )}
 
-      {/* VIEW 3: 6 STANDARDS CRITERIA GRID */}
-      {rawData.length > 0 && viewMode === 'standards-6' && (
-        <div className="space-y-6">
-          <TeachingKpiCards
+        {/* VIEW: CLASSROOM SCHEDULE & TEACHER ALLOCATION REPORT */}
+        {viewMode === 'classroom-report' && (
+          <ClassroomReportModule onBack={() => setViewMode('looker-camera')} />
+        )}
+
+        {/* VIEW: CAMERA HARDWARE, INCIDENTS & STORAGE REPORT */}
+        {viewMode === 'camera-status' && (
+          <CameraStatusReportModule
+            onBack={() => setViewMode('looker-camera')}
+          />
+        )}
+
+        {/* Legacy / Secondary subviews */}
+        {mergedData.length > 0 && viewMode === 'audit-log' && (
+          <div className="space-y-4">
+            <TeachingTable
+              items={filteredData}
+              onSelectItem={(item) => setSelectedAuditItem(item)}
+              onOpenEvidence={handleOpenEvidence}
+            />
+          </div>
+        )}
+
+        {mergedData.length > 0 && viewMode === 'standards-6' && (
+          <div className="space-y-6">
+            <TeachingKpiCards
+              summary={summary}
+              onSelectViolationFilter={() =>
+                handleFilterChange({ onlyViolations: true })
+              }
+              onSelectSevereFilter={() =>
+                handleFilterChange({ onlySevere: true })
+              }
+            />
+            <TeachingCriteriaGrid criteria={summary.criteria} />
+            <TeachingCharts
+              summary={summary}
+              onSelectViolationCategory={() =>
+                handleFilterChange({ result: 'Vi phạm' })
+              }
+            />
+          </div>
+        )}
+
+        {mergedData.length > 0 && viewMode === 'ranking' && (
+          <div className="space-y-6">
+            <TeacherLeaderboard
+              teachers={summary.teacherRanks}
+              facilities={summary.facilityRanks}
+              onSelectTeacher={(name) => handleSelectTeacherModal(name)}
+              onSelectFacility={(fac) => handleFilterChange({ facility: fac })}
+            />
+          </div>
+        )}
+
+        {/* MODALS */}
+        {selectedTeacherNameForModal && (
+          <TeacherViolationDetailModal
+            teacherName={selectedTeacherNameForModal}
+            allData={mergedData}
+            currentFilters={filters}
+            currentMonthKey={currentMonthKey}
+            onClose={() => setSelectedTeacherNameForModal(null)}
+            onOpenEvidence={handleOpenEvidence}
+            onOpenSingleAuditDetail={(item) => setSelectedAuditItem(item)}
+          />
+        )}
+
+        <AuditDetailModal
+          item={selectedAuditItem}
+          onClose={() => setSelectedAuditItem(null)}
+          onOpenEvidence={handleOpenEvidence}
+        />
+
+        <EvidenceModal
+          imageUrl={evidenceUrl}
+          title={evidenceTitle}
+          onClose={() => setEvidenceUrl(null)}
+        />
+
+        {isAiModalOpen && (
+          <TeachingAiModal
+            isOpen={isAiModalOpen}
+            onClose={() => setIsAiModalOpen(false)}
             summary={summary}
-            onSelectViolationFilter={() => handleFilterChange({ onlyViolations: true })}
-            onSelectSevereFilter={() => handleFilterChange({ onlySevere: true })}
           />
-          <TeachingCriteriaGrid criteria={summary.criteria} />
-          <TeachingCharts
-            summary={summary}
-            onSelectViolationCategory={() => handleFilterChange({ result: 'Vi phạm' })}
-          />
-        </div>
-      )}
-
-      {/* VIEW 4: TEACHER & FACILITY LEADERBOARD */}
-      {rawData.length > 0 && viewMode === 'ranking' && (
-        <div className="space-y-6">
-          <TeacherLeaderboard
-            teachers={summary.teacherRanks}
-            facilities={summary.facilityRanks}
-            onSelectTeacher={(name) => handleSelectTeacherModal(name)}
-            onSelectFacility={(fac) => handleFilterChange({ facility: fac })}
-          />
-        </div>
-      )}
-
-      {/* MODALS */}
-      {/* 1. Teacher Violation Detail Modal (Lỗi chi tiết của GV theo khoảng thời gian) */}
-      {selectedTeacherNameForModal && <TeacherViolationDetailModal
-        teacherName={selectedTeacherNameForModal}
-        allData={rawData}
-        currentFilters={filters}
-        currentMonthKey={currentMonthKey}
-        onClose={() => setSelectedTeacherNameForModal(null)}
-        onOpenEvidence={handleOpenEvidence}
-        onOpenSingleAuditDetail={(item) => setSelectedAuditItem(item)}
-      />}
-
-      {/* 2. Single Audit Detail Modal */}
-      <AuditDetailModal
-        item={selectedAuditItem}
-        onClose={() => setSelectedAuditItem(null)}
-        onOpenEvidence={handleOpenEvidence}
-      />
-
-      {/* 3. Evidence Image Preview Modal */}
-      <EvidenceModal
-        imageUrl={evidenceUrl}
-        title={evidenceTitle}
-        onClose={() => setEvidenceUrl(null)}
-      />
-
-      {/* 4. AI Pedagogical Advisor Modal (Gemini 3.7 Flash) */}
-      {isAiModalOpen && <TeachingAiModal
-        isOpen={isAiModalOpen}
-        onClose={() => setIsAiModalOpen(false)}
-        summary={summary}
-      />}
-    </div>
+        )}
+      </div>
     </Suspense>
   );
 };

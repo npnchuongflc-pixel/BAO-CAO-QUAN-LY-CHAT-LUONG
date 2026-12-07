@@ -42,6 +42,28 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     return [...availableBase, ...extras];
   }, [courses]);
 
+  const startValue = filters.start === 'all' ? '' : filters.start;
+  const endValue = filters.end === 'all' ? '' : filters.end;
+
+  const handleDateChange = (type: 'start' | 'end', value: string) => {
+    if (!value) {
+      onSelectMonth('all');
+      return;
+    }
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+    let nextStart = type === 'start' ? value : startValue || `${value.slice(0, 7)}-01`;
+    let nextEnd = type === 'end' ? value : endValue || (value <= todayIso ? todayIso : value);
+
+    if (nextStart > nextEnd) {
+      if (type === 'start') nextEnd = nextStart;
+      else nextStart = nextEnd;
+    }
+
+    onFilterChange({ start: nextStart, end: nextEnd });
+  };
+
   return (
     <section
       className="mx-[var(--page-gutter)] mb-5 rounded-2xl border border-[#DCE6ED] bg-white overflow-hidden"
@@ -65,23 +87,56 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </div>
       </div>
 
-      <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+      <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3 items-end">
         <label className="flex flex-col gap-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
             Tháng / Thời gian
           </span>
           <select
             value={selectedMonthKey}
-            onChange={(e) => onSelectMonth(e.target.value)}
+            onChange={(e) => {
+              if (e.target.value !== 'custom') {
+                onSelectMonth(e.target.value);
+              }
+            }}
             className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0]"
           >
             <option value="all">Toàn bộ thời gian</option>
+            {selectedMonthKey === 'custom' && (
+              <option value="custom">Khoảng ngày tùy chọn</option>
+            )}
             {monthOptions.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
             ))}
           </select>
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
+            Từ ngày
+          </span>
+          <input
+            type="date"
+            value={startValue}
+            onChange={(e) => handleDateChange('start', e.target.value)}
+            aria-label="Từ ngày bắt đầu"
+            className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0] cursor-pointer"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
+            Đến ngày
+          </span>
+          <input
+            type="date"
+            value={endValue}
+            onChange={(e) => handleDateChange('end', e.target.value)}
+            aria-label="Đến ngày kết thúc"
+            className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0] cursor-pointer"
+          />
         </label>
 
         <label className="flex flex-col gap-1.5">

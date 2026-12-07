@@ -123,7 +123,7 @@ app.get('/api/sheet-data', async (req, res) => {
   }
 });
 
-// Google Sheets Proxy API - Teaching Quality Monitoring (gid=282336280 or sheet name)
+// Google Sheets Proxy API - Teaching Quality Monitoring (gid=282336280 - full CSV export)
 app.get('/api/teaching-sheet-data', async (req, res) => {
   try {
     const force = req.query.force === 'true';
@@ -134,8 +134,25 @@ app.get('/api/teaching-sheet-data', async (req, res) => {
 
     const sheetId = '1If65m8-kv10fLlu9DSgvDJCJEpPBdGrieZ7tJ9aXgmo';
     const gid = '282336280';
-    // Use the official Google Visualization JSON endpoint for fast loading and 100% consistency with Looker Studio
-    const targetUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?gid=${gid}&tqx=out:json`;
+
+    // Prefer full CSV export so active UI filters on Google Sheets never truncate GViz rows
+    const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}&t=${now}`;
+    try {
+      const csvResp = await fetch(csvUrl, { cache: 'no-store' });
+      if (csvResp.ok) {
+        const csvText = await csvResp.text();
+        if (csvText && !csvText.trim().startsWith('<') && csvText.includes('\n')) {
+          cachedTeachingData = { csv: csvText };
+          lastTeachingCacheTime = now;
+          return res.json({ success: true, data: cachedTeachingData, cached: false });
+        }
+      }
+    } catch (csvErr) {
+      console.warn('Teaching CSV export fallback to GViz:', csvErr);
+    }
+
+    // Fallback to Google Visualization JSON endpoint
+    const targetUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?gid=${gid}&tqx=out:json&t=${now}`;
     const response = await fetch(targetUrl, { cache: 'no-store' });
     if (!response.ok) {
       throw new Error(`Google Sheets GViz responded with HTTP ${response.status}`);
@@ -2415,6 +2432,107 @@ app.post('/api/parent-feedback-sheet/sync', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: err?.message || 'Lỗi kết nối đồng bộ Google Sheet.',
+    });
+  }
+});
+
+// =========================================================================
+// CAMERA TEACHING VIOLATION RESOLUTIONS PERSISTENCE (PART 3)
+// =========================================================================
+const TEACHING_RESOLUTION_DIR = path.join(process.cwd(), '.data');
+const TEACHING_RESOLUTION_FILE = path.join(TEACHING_RESOLUTION_DIR, 'teaching-resolutions.json');
+const teachingResolutionStore = new Map<string, any>();
+
+try {
+  if (fs.existsSync(TEACHING_RESOLUTION_FILE)) {
+    const rawJson = fs.readFileSync(TEACHING_RESOLUTION_FILE, 'utf-8');
+    const parsed = JSON.parse(rawJson);
+    if (Array.isArray(parsed)) {
+      parsed.forEach((rec) => {
+        if (rec && rec.recordKey) teachingResolutionStore.set(String(rec.recordKey), rec);
+      });
+    } else if (parsed && typeof parsed === 'object') {
+      Object.values(parsed).forEach((rec: any) => {
+        if (rec && rec.recordKey) teachingResolutionStore.set(String(rec.recordKey), rec);
+      });
+    }
+  }
+} catch (err) {
+  console.warn('Could not load teaching-resolutions.json:', err);
+}
+
+function persistTeachingResolutionsToDisk() {
+  try {
+    if (!fs.existsSync(TEACHING_RESOLUTION_DIR)) {
+      fs.mkdirSync(TEACHING_RESOLUTION_DIR, { recursive: true });
+    }
+    const entries = Array.from(teachingResolutionStore.values());
+    fs.writeFileSync(TEACHING_RESOLUTION_FILE, JSON.stringify(entries, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Could not persist teaching-resolutions.json:', err);
+  }
+}
+
+app.get('/api/teaching-violation-resolutions', (_req, res) => {
+  res.json({
+    success: true,
+    records: Array.from(teachingResolutionStore.values()),
+    count: teachingResolutionStore.size,
+  });
+});
+
+app.post('/api/teaching-violation-resolutions', (req, res) => {
+  try {
+    const { action, record } = req.body || {};
+    if (action !== 'upsert' || !record?.recordKey) {
+      return res.status(400).json({
+        success: false,
+        message: 'Dữ liệu cập nhật xử lý vi phạm không hợp lệ.',
+      });
+    }
+    const key = String(record.recordKey).trim().slice(0, 240);
+    const allowedStatuses = new Set(['Chưa xử lý', 'Đang xử lý', 'Đã xử lý']);
+    const status = allowedStatuses.has(record.status) ? record.status : 'Chưa xử lý';
+    const nowFormatted = new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date());
+
+    const prev = teachingResolutionStore.get(key);
+    const saved = {
+      recordKey: key,
+      dateStr: String(record.dateStr || prev?.dateStr || '').slice(0, 32),
+      month: String(record.month || prev?.month || '').slice(0, 16),
+      facility: String(record.facility || prev?.facility || '').slice(0, 160),
+      teacherName: String(record.teacherName || prev?.teacherName || '').slice(0, 160),
+      subject: String(record.subject || prev?.subject || '').slice(0, 32),
+      violationName: String(record.violationName || prev?.violationName || '').slice(0, 240),
+      violationCategory: String(record.violationCategory || prev?.violationCategory || '').slice(0, 160),
+      isSevere: Boolean(record.isSevere ?? prev?.isSevere),
+      status,
+      handlingMethod: String(record.handlingMethod ?? prev?.handlingMethod ?? '').slice(0, 160),
+      note: String(record.note ?? prev?.note ?? '').slice(0, 1000),
+      resolvedAt:
+        status === 'Đã xử lý'
+          ? String(record.resolvedAt || prev?.resolvedAt || nowFormatted).slice(0, 48)
+          : status === 'Đang xử lý'
+            ? String(record.resolvedAt || prev?.resolvedAt || '').slice(0, 48)
+            : '',
+      resolvedBy: String(record.resolvedBy || prev?.resolvedBy || 'QLCL').slice(0, 120),
+      updatedAt: new Date().toISOString(),
+    };
+    teachingResolutionStore.set(key, saved);
+    persistTeachingResolutionsToDisk();
+    return res.json({ success: true, record: saved });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      message: err?.message || 'Không thể lưu tiến độ xử lý vi phạm.',
     });
   }
 });

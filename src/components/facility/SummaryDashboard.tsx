@@ -288,6 +288,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     targetFacs.forEach(f => datesByFacility.set(f, new Set<string>()));
 
     const parsedMonth = parseGlobalMonthFilter(filters.thang);
+    const hasCustomRange = Boolean(filters.tuNgay || filters.denNgay);
     const reports = isHygiene ? rawHygieneReports : rawQualityReports;
     let minIso = '';
     let maxIso = '';
@@ -298,7 +299,12 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
       const iso = normalizeDateToIso(r.ngay);
       if (!iso) return;
 
-      if (parsedMonth && !iso.startsWith(parsedMonth.prefix)) return;
+      if (hasCustomRange) {
+        if (filters.tuNgay && iso < filters.tuNgay) return;
+        if (filters.denNgay && iso > filters.denNgay) return;
+      } else if (parsedMonth && !iso.startsWith(parsedMonth.prefix)) {
+        return;
+      }
 
       if (!datesByFacility.has(fac)) {
         datesByFacility.set(fac, new Set<string>());
@@ -311,7 +317,21 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
 
     // Tính số ngày đánh giá thực tế trong kỳ
     let expectedDays = 30;
-    if (parsedMonth) {
+    if (hasCustomRange) {
+      const startIso = filters.tuNgay || minIso;
+      const now = new Date();
+      const yesterday = new Date(now);
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yIso = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+      const endIso = filters.denNgay ? (filters.denNgay < yIso ? filters.denNgay : yIso) : maxIso || yIso;
+      if (startIso && endIso && endIso >= startIso) {
+        const dEnd = new Date(Number(endIso.slice(0, 4)), Number(endIso.slice(5, 7)) - 1, Number(endIso.slice(8, 10)));
+        const dStart = new Date(Number(startIso.slice(0, 4)), Number(startIso.slice(5, 7)) - 1, Number(startIso.slice(8, 10)));
+        expectedDays = Math.max(1, Math.round((dEnd.getTime() - dStart.getTime()) / (1000 * 3600 * 24)) + 1);
+      } else {
+        expectedDays = 1;
+      }
+    } else if (parsedMonth) {
       const now = new Date();
       const isCurrentMonth =
         parsedMonth.year === now.getFullYear() && parsedMonth.monthIdx === now.getMonth();
@@ -341,7 +361,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     }
 
     return { datesByFacility, expectedDays, minIso, maxIso };
-  }, [isHygiene, rawHygieneReports, rawQualityReports, filters.thang, filters.coSo]);
+  }, [isHygiene, rawHygieneReports, rawQualityReports, filters.thang, filters.tuNgay, filters.denNgay, filters.coSo]);
 
   // 2. Tính toán tổng điểm xếp hạng trên thang điểm 100 theo 3 tiêu chí:
   // - Điểm đánh giá TB (Trọng số 30% = Tối đa 30 điểm)
@@ -366,7 +386,8 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
       tierBg: string;
     }>();
 
-    const daysInMonth = getDaysInMonthFromFilter(filters.thang);
+    const hasCustomRange = Boolean(filters.tuNgay || filters.denNgay);
+    const daysInMonth = hasCustomRange ? continuityData.expectedDays : getDaysInMonthFromFilter(filters.thang);
 
     summaries.forEach(item => {
       const targetDetail = getFacilityTargetDetail(item.coSo);
@@ -442,7 +463,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     });
 
     return map;
-  }, [summaries, isHygiene, filters.thang, continuityData]);
+  }, [summaries, isHygiene, filters.thang, filters.tuNgay, filters.denNgay, continuityData]);
 
   // Sorted summaries according to BXH Tổng Điểm 100đ (Điểm TB 30% + Tiến độ 30% + Tính liên tục 40%)
   const sortedSummaries = useMemo(() => {
@@ -465,17 +486,18 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     return summaries.filter(s => s.soLanThucHien > 0);
   }, [summaries]);
 
-  // Target total calculation according to active filters (Tháng + Cơ sở)
+  // Target total calculation according to active filters (Tháng / Khoảng ngày + Cơ sở)
   const filterTargetInfo = useMemo(() => {
     const dailyTarget = getFacilityDailyTarget(filters.coSo);
-    const days = getDaysInMonthFromFilter(filters.thang);
-    const totalTarget = calculatePeriodTarget(filters.coSo, '', '', filters.thang);
+    const hasCustomRange = Boolean(filters.tuNgay || filters.denNgay);
+    const days = hasCustomRange ? continuityData.expectedDays : getDaysInMonthFromFilter(filters.thang);
+    const totalTarget = calculatePeriodTarget(filters.coSo, filters.tuNgay, filters.denNgay, filters.thang);
     return {
       dailyTarget,
       days,
       totalTarget,
     };
-  }, [filters.coSo, filters.thang]);
+  }, [filters.coSo, filters.thang, filters.tuNgay, filters.denNgay, continuityData.expectedDays]);
 
   const activeFacilitiesCount = activeSummaries.length;
 
@@ -539,10 +561,11 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
     const realYesterdayIso = formatLocalIso(yesterdayDate);
 
-    const parsedMonth = parseGlobalMonthFilter(filters.thang);
+    const hasCustomRange = Boolean(filters.tuNgay || filters.denNgay);
+    const parsedMonth = hasCustomRange ? null : parseGlobalMonthFilter(filters.thang);
     const isSelectedCurrentMonth = parsedMonth
       ? parsedMonth.year === now.getFullYear() && parsedMonth.monthIdx === now.getMonth()
-      : true;
+      : !hasCustomRange;
     const isSelectedFutureMonth = parsedMonth
       ? parsedMonth.monthStartIso > todayIso
       : false;
@@ -557,7 +580,32 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     let periodShortTitle = 'Tất cả các tháng';
     let evalDayIso = realYesterdayIso;
 
-    if (parsedMonth) {
+    if (hasCustomRange) {
+      let minIso = '';
+      if (!filters.tuNgay) {
+        const activeReports = isHygiene ? rawHygieneReports : rawQualityReports;
+        activeReports.forEach(r => {
+          const fac = normalizeFacilityName(r.coSo) || r.coSo;
+          if (!targetFacilities.includes(fac)) return;
+          const iso = normalizeDateToIso(r.ngay);
+          if (iso && (!filters.denNgay || iso <= filters.denNgay) && (!minIso || iso < minIso)) {
+            minIso = iso;
+          }
+        });
+      }
+      periodStartIso = filters.tuNgay || minIso || formatLocalIso(new Date(now.getFullYear(), now.getMonth(), 1));
+      periodEndIso = filters.denNgay || realYesterdayIso;
+      evalDayIso = periodEndIso < realYesterdayIso ? periodEndIso : realYesterdayIso;
+      if (periodStartIso > realYesterdayIso) {
+        evalDayIso = '';
+      }
+      periodShortTitle =
+        filters.tuNgay && filters.denNgay
+          ? `Kỳ ${formatIsoToDateStr(filters.tuNgay).slice(0, 5)}–${formatIsoToDateStr(filters.denNgay).slice(0, 5)}`
+          : filters.tuNgay
+            ? `Từ ${formatIsoToDateStr(filters.tuNgay).slice(0, 5)}`
+            : `Đến ${formatIsoToDateStr(filters.denNgay!).slice(0, 5)}`;
+    } else if (parsedMonth) {
       periodStartIso = parsedMonth.monthStartIso;
       periodEndIso = parsedMonth.monthEndIso;
       periodShortTitle = parsedMonth.monthLabel;
@@ -588,7 +636,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     const evalDisplay = evalDayIso ? formatIsoToDateStr(evalDayIso) : '--/--/----';
     const evalShort = evalDayIso ? evalDisplay.slice(0, 5) : '--/--';
 
-    // Week bounds anchored to evalDayIso (clamped inside selected month if month-filtered)
+    // Week bounds anchored to evalDayIso (clamped inside selected period/month)
     const anchorDate = parseLocalIso(evalDayIso) || yesterdayDate;
     const dayOffsetFromMonday = (anchorDate.getDay() + 6) % 7;
     const mondayDate = new Date(anchorDate);
@@ -597,8 +645,8 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     sundayDate.setDate(sundayDate.getDate() + 6);
     const rawWeekStartIso = formatLocalIso(mondayDate);
     const rawWeekEndIso = formatLocalIso(sundayDate);
-    const weekStartIso = parsedMonth && rawWeekStartIso < periodStartIso ? periodStartIso : rawWeekStartIso;
-    const weekDisplayEndIso = parsedMonth && !isSelectedCurrentMonth && rawWeekEndIso > periodEndIso
+    const weekStartIso = (parsedMonth || hasCustomRange) && rawWeekStartIso < periodStartIso ? periodStartIso : rawWeekStartIso;
+    const weekDisplayEndIso = (parsedMonth || hasCustomRange) && !isSelectedCurrentMonth && rawWeekEndIso > periodEndIso
       ? periodEndIso
       : rawWeekEndIso;
     const weekEndedDates =
@@ -606,7 +654,9 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
         ? enumerateIsoRange(weekStartIso, evalDayIso)
         : [];
     const weekRangeShort = `${formatIsoToDateStr(weekStartIso).slice(0, 5)}–${formatIsoToDateStr(weekDisplayEndIso).slice(0, 5)}`;
-    const weekRowLabel = isSelectedCurrentMonth || !parsedMonth ? 'Tuần này' : 'Tuần cuối';
+    const weekRowLabel = (!parsedMonth && !hasCustomRange) || isSelectedCurrentMonth || (hasCustomRange && evalDayIso === realYesterdayIso)
+      ? 'Tuần này'
+      : 'Tuần cuối';
 
     const periodEndedLimitIso = !evalDayIso
       ? ''
@@ -1124,6 +1174,8 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
   }, [
     filters.coSo,
     filters.thang,
+    filters.tuNgay,
+    filters.denNgay,
     isHygiene,
     rawHygieneReports,
     rawQualityReports,
@@ -1155,20 +1207,37 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
     const realYesterdayIso = formatLocalIso(yesterdayDate);
 
-    // Selected month from global filter (falls back to current month when 'all')
-    const parsedMonth = parseGlobalMonthFilter(filters.thang);
-    const year = parsedMonth ? parsedMonth.year : now.getFullYear();
-    const monthIdx = parsedMonth ? parsedMonth.monthIdx : now.getMonth();
+    // Selected month from global filter (or anchored on denNgay/tuNgay if custom date range)
+    const anchorRangeIso = filters.denNgay || filters.tuNgay || '';
+    const parsedRangeAnchor = anchorRangeIso && /^\d{4}-\d{2}/.test(anchorRangeIso)
+      ? { year: Number(anchorRangeIso.slice(0, 4)), monthIdx: Number(anchorRangeIso.slice(5, 7)) - 1 }
+      : null;
+    const parsedMonth = parsedRangeAnchor ? null : parseGlobalMonthFilter(filters.thang);
+    const year = parsedRangeAnchor ? parsedRangeAnchor.year : parsedMonth ? parsedMonth.year : now.getFullYear();
+    const monthIdx = parsedRangeAnchor ? parsedRangeAnchor.monthIdx : parsedMonth ? parsedMonth.monthIdx : now.getMonth();
     const daysCountInMonth = new Date(year, monthIdx + 1, 0).getDate();
-    const monthLabel = `Tháng ${String(monthIdx + 1).padStart(2, '0')}/${year}`;
+    const monthLabel =
+      filters.tuNgay || filters.denNgay
+        ? `${filters.tuNgay ? `Từ ${formatIsoToDateStr(filters.tuNgay).slice(0, 5)}` : ''}${filters.tuNgay && filters.denNgay ? '–' : ''}${filters.denNgay ? formatIsoToDateStr(filters.denNgay).slice(0, 5) : ''}`
+        : `Tháng ${String(monthIdx + 1).padStart(2, '0')}/${year}`;
     const monthDates: string[] = [];
     for (let day = 1; day <= daysCountInMonth; day++) {
-      monthDates.push(formatLocalIso(new Date(year, monthIdx, day)));
+      const dIso = formatLocalIso(new Date(year, monthIdx, day));
+      if (filters.tuNgay && dIso < filters.tuNgay) continue;
+      if (filters.denNgay && dIso > filters.denNgay) continue;
+      monthDates.push(dIso);
+    }
+    if (monthDates.length === 0) {
+      for (let day = 1; day <= daysCountInMonth; day++) {
+        monthDates.push(formatLocalIso(new Date(year, monthIdx, day)));
+      }
     }
 
-    const isSelectedCurrentMonth = year === now.getFullYear() && monthIdx === now.getMonth();
+    const isSelectedCurrentMonth = year === now.getFullYear() && monthIdx === now.getMonth() && !filters.denNgay;
     const isSelectedFutureMonth = monthDates[0] > todayIso;
-    const yesterdayIso = isSelectedCurrentMonth
+    const yesterdayIso = filters.denNgay && filters.denNgay <= realYesterdayIso
+      ? filters.denNgay
+      : isSelectedCurrentMonth
       ? realYesterdayIso
       : isSelectedFutureMonth
       ? ''
@@ -1595,11 +1664,18 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     }
   };
 
-  // Reference Date Info obeying global Tháng filter (current month/all -> yesterday; past month -> last day of month)
+  // Reference Date Info obeying global Date Range / Tháng filter
   const yesterdayInfo = useMemo(() => {
     const today = new Date();
     const yesterday = new Date(today);
     yesterday.setDate(yesterday.getDate() - 1);
+    const realYesterdayIso = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+
+    if (filters.denNgay) {
+      const chosenIso = filters.denNgay <= realYesterdayIso ? filters.denNgay : realYesterdayIso;
+      const [yyyy, mm, dd] = chosenIso.split('-');
+      return { isoStr: chosenIso, displayStr: `${dd}/${mm}/${yyyy}` };
+    }
 
     const parsedMonth = parseGlobalMonthFilter(filters.thang);
     if (parsedMonth) {
@@ -1629,7 +1705,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
     const displayStr = `${dd}/${mm}/${yyyy}`;
 
     return { isoStr, displayStr };
-  }, [filters.thang]);
+  }, [filters.thang, filters.denNgay]);
 
   // Baseline "Ngày đang xét" theo tháng đang lọc
   const baselineWarningDateIso = yesterdayInfo.isoStr;
@@ -1639,7 +1715,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
 
   useEffect(() => {
     setCustomWarningDate('');
-  }, [filters.thang]);
+  }, [filters.thang, filters.tuNgay, filters.denNgay]);
 
   const activeWarningDateIso = customWarningDate || baselineWarningDateIso;
 
@@ -2079,7 +2155,12 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
             <div className="flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-[#1B5EA6]" />
               <h2 className="text-base sm:text-lg font-bold tracking-tight text-[#1A3A5C] font-display">
-                TỔNG HỢP THỰC HIỆN CÁC CƠ SỞ {filters.thang !== 'all' ? `(${filters.thang})` : ''}
+                TỔNG HỢP THỰC HIỆN CÁC CƠ SỞ{' '}
+                {filters.tuNgay || filters.denNgay
+                  ? `(${centerKpiMetrics.periodShortTitle})`
+                  : filters.thang !== 'all' && filters.thang !== 'custom'
+                    ? `(${filters.thang})`
+                    : ''}
               </h2>
             </div>
             <p className="text-xs text-slate-500 mt-1 print:text-[10px]">
@@ -4104,7 +4185,11 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
                       BẢNG TỔNG HỢP XẾP HẠNG &amp; TIẾN ĐỘ THỰC HIỆN 19 CƠ SỞ
                     </span>
                     <span className="text-[10px] text-slate-500 font-medium">
-                      ({filters.thang !== 'all' ? `Tháng ${filters.thang}` : 'Toàn thời gian'})
+                      ({filters.tuNgay || filters.denNgay
+                        ? centerKpiMetrics.periodShortTitle
+                        : filters.thang !== 'all' && filters.thang !== 'custom'
+                          ? `Tháng ${filters.thang}`
+                          : 'Toàn thời gian'})
                     </span>
                   </div>
                   <span className="text-[9.5px] font-bold text-slate-700">Trang 2/2</span>

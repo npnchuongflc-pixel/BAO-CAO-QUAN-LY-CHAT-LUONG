@@ -146,25 +146,41 @@ export const FacilityQualityModule: React.FC<{ refreshKey?: number }> = ({ refre
     return Array.from(areasSet).sort();
   }, [mode, hygieneReports, qualityReports]);
 
-  // Base Filter Hygiene Reports (controlled by global Month filter)
+  // Base Filter Hygiene Reports (controlled by global Date Range or Month filter)
   const baseFilteredHygiene = useMemo(() => {
+    const hasCustomRange = Boolean(filters.tuNgay || filters.denNgay);
     return hygieneReports.filter((r) => {
-      if (filters.thang && filters.thang !== 'all') {
+      if (hasCustomRange) {
+        const iso = normalizeDateToIso(r.ngay);
+        if (!iso) return false;
+        if (filters.tuNgay && iso < filters.tuNgay) return false;
+        if (filters.denNgay && iso > filters.denNgay) return false;
+        return true;
+      }
+      if (filters.thang && filters.thang !== 'all' && filters.thang !== 'custom') {
         if (getMonthLabel(r.ngay) !== filters.thang) return false;
       }
       return true;
     });
-  }, [hygieneReports, filters.thang]);
+  }, [hygieneReports, filters.thang, filters.tuNgay, filters.denNgay]);
 
-  // Base Filter Quality Reports (controlled by global Month filter)
+  // Base Filter Quality Reports (controlled by global Date Range or Month filter)
   const baseFilteredQuality = useMemo(() => {
+    const hasCustomRange = Boolean(filters.tuNgay || filters.denNgay);
     return qualityReports.filter((r) => {
-      if (filters.thang && filters.thang !== 'all') {
+      if (hasCustomRange) {
+        const iso = normalizeDateToIso(r.ngay);
+        if (!iso) return false;
+        if (filters.tuNgay && iso < filters.tuNgay) return false;
+        if (filters.denNgay && iso > filters.denNgay) return false;
+        return true;
+      }
+      if (filters.thang && filters.thang !== 'all' && filters.thang !== 'custom') {
         if (getMonthLabel(r.ngay) !== filters.thang) return false;
       }
       return true;
     });
-  }, [qualityReports, filters.thang]);
+  }, [qualityReports, filters.thang, filters.tuNgay, filters.denNgay]);
 
   // Final Filtered Hygiene Reports (with normalized coSo filter)
   const filteredHygiene = useMemo(() => {
@@ -481,7 +497,13 @@ export const FacilityQualityModule: React.FC<{ refreshKey?: number }> = ({ refre
             title="BẢNG TỔNG HỢP XẾP HẠNG & TIẾN ĐỘ THỰC HIỆN 19 CƠ SỞ"
             subtitle={`Hệ thống quản trị cơ sở • Phạm vi: ${filters.coSo === 'all' ? 'Tất cả 19 cơ sở' : filters.coSo}`}
             pageNumber="Trang 1/2"
-            dateRange={filters.thang !== 'all' ? filters.thang : 'Tất cả các tháng'}
+            dateRange={
+              filters.tuNgay || filters.denNgay
+                ? `${filters.tuNgay ? `Từ ${filters.tuNgay.split('-').reverse().join('/')}` : ''}${filters.tuNgay && filters.denNgay ? ' đến ' : ''}${filters.denNgay ? `${filters.tuNgay ? '' : 'Đến '}${filters.denNgay.split('-').reverse().join('/')}` : ''}`
+                : filters.thang !== 'all' && filters.thang !== 'custom'
+                  ? filters.thang
+                  : 'Tất cả các tháng'
+            }
           />
 
           {/* Filters Bar */}

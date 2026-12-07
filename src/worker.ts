@@ -1092,16 +1092,32 @@ export default {
       }
     }
 
-    // Teaching Quality Google Sheets GViz proxy (gid=282336280)
+    // Teaching Quality Google Sheets proxy (gid=282336280 - full CSV export with GViz fallback)
     if (url.pathname === '/api/teaching-sheet-data') {
-      const targetUrl = `https://docs.google.com/spreadsheets/d/${FEEDBACK_SHEET_ID}/gviz/tq?gid=282336280`;
+      const now = Date.now();
+      const csvUrl = `https://docs.google.com/spreadsheets/d/${FEEDBACK_SHEET_ID}/export?format=csv&gid=282336280&t=${now}`;
+      try {
+        const csvResp = await fetch(csvUrl);
+        if (csvResp.ok) {
+          const csvText = await csvResp.text();
+          if (csvText && !csvText.trim().startsWith('<') && csvText.includes('\n')) {
+            return new Response(JSON.stringify({ success: true, data: { csv: csvText } }), {
+              headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+            });
+          }
+        }
+      } catch {
+        // Fall through to GViz fallback
+      }
+
+      const targetUrl = `https://docs.google.com/spreadsheets/d/${FEEDBACK_SHEET_ID}/gviz/tq?gid=282336280&t=${now}`;
       try {
         const upstream = await fetch(targetUrl);
         const text = await upstream.text();
         const jsonMatch = text.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\);?/);
         if (jsonMatch && jsonMatch[1]) {
           const parsed = JSON.parse(jsonMatch[1]);
-          return new Response(JSON.stringify({ success: true, data: parsed }), {
+          return new Response(JSON.stringify({ success: true, data: { table: parsed.table } }), {
             headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
           });
         }
