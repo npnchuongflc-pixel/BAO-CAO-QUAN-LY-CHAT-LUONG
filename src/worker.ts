@@ -6,6 +6,13 @@ export interface Env {
   ASSETS: {
     fetch: (request: Request) => Promise<Response>;
   };
+  TEACHING_RESOLUTIONS: {
+    get(key: string, type: 'json'): Promise<any>;
+    put(key: string, value: string): Promise<void>;
+    list(options: { prefix: string; cursor?: string }): Promise<{
+      keys: Array<{ name: string }>; list_complete: boolean; cursor?: string;
+    }>;
+  };
   GEMINI_API_KEY?: string;
 }
 
@@ -143,6 +150,68 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+
+    if (url.pathname === '/api/teaching-violation-resolutions') {
+      try {
+        if (request.method === 'GET') {
+          const records: any[] = [];
+          let cursor: string | undefined;
+          do {
+            const page = await env.TEACHING_RESOLUTIONS.list({ prefix: 'resolution:', cursor });
+            const values = await Promise.all(page.keys.map(key => env.TEACHING_RESOLUTIONS.get(key.name, 'json')));
+            records.push(...values.filter(Boolean));
+            cursor = page.list_complete ? undefined : page.cursor;
+          } while (cursor);
+          return weeklyJson({ success: true, records, count: records.length });
+        }
+        if (request.method !== 'POST') return weeklyJson({ success: false }, 405);
+        const { action, record }: any = await request.json();
+        if (action !== 'upsert' || typeof record?.recordKey !== 'string' || !record.recordKey.trim()) {
+          return weeklyJson({ success: false, message: 'Dữ liệu cập nhật xử lý vi phạm không hợp lệ.' }, 400);
+        }
+    const key = String(record.recordKey).trim().slice(0, 240);
+    const storageKey = 'resolution:' + encodeURIComponent(key);
+    const allowedStatuses = new Set(['Chưa xử lý', 'Đang xử lý', 'Đã xử lý']);
+    const status = allowedStatuses.has(record.status) ? record.status : 'Chưa xử lý';
+    const nowFormatted = new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date());
+
+    const prev = await env.TEACHING_RESOLUTIONS.get(storageKey, 'json');
+    const saved = {
+      recordKey: key,
+      dateStr: String(record.dateStr || prev?.dateStr || '').slice(0, 32),
+      month: String(record.month || prev?.month || '').slice(0, 16),
+      facility: String(record.facility || prev?.facility || '').slice(0, 160),
+      teacherName: String(record.teacherName || prev?.teacherName || '').slice(0, 160),
+      subject: String(record.subject || prev?.subject || '').slice(0, 32),
+      violationName: String(record.violationName || prev?.violationName || '').slice(0, 240),
+      violationCategory: String(record.violationCategory || prev?.violationCategory || '').slice(0, 160),
+      isSevere: Boolean(record.isSevere ?? prev?.isSevere),
+      status,
+      handlingMethod: String(record.handlingMethod ?? prev?.handlingMethod ?? '').slice(0, 160),
+      note: String(record.note ?? prev?.note ?? '').slice(0, 1000),
+      resolvedAt:
+        status === 'Đã xử lý'
+          ? String(record.resolvedAt || prev?.resolvedAt || nowFormatted).slice(0, 48)
+          : status === 'Đang xử lý'
+            ? String(record.resolvedAt || prev?.resolvedAt || '').slice(0, 48)
+            : '',
+      resolvedBy: String(record.resolvedBy || prev?.resolvedBy || 'QLCL').slice(0, 120),
+      updatedAt: new Date().toISOString(),
+    };
+        await env.TEACHING_RESOLUTIONS.put(storageKey, JSON.stringify(saved));
+        return weeklyJson({ success: true, record: saved });
+      } catch (error) {
+        return weeklyJson({ success: false, message: error instanceof Error ? error.message : 'Không thể lưu tiến độ xử lý.' }, 502);
+      }
+    }
 
     // Weekly report writes go through the same versioned Apps Script used by the Express backend.
     if (url.pathname === '/api/weekly-warning-config' && request.method === 'GET') {
