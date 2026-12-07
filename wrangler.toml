@@ -10,3 +10,7 @@ command = "npm run build:client"
 directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+
+[[kv_namespaces]]
+binding = "TEACHING_RESOLUTIONS"
+id = "793281e01f624fc4882277a3a61d271f"
