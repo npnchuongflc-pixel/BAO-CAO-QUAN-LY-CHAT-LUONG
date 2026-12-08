@@ -146,6 +146,91 @@ async function weeklyScriptReady(scriptUrl: string): Promise<boolean> {
   return result.weeklySupported === true && Number(result.schemaVersion || 0) >= 8;
 }
 
+const WEEKLY_CONFIG_KV_KEY = 'config:weekly-warning';
+const AUTO_SYNC_SCRIPT_KV_KEY = 'config:auto-sync-script';
+const AUTO_SYNC_META_KV_KEY = 'meta:auto-sync';
+
+async function kvGetJson<T = any>(env: Env, key: string): Promise<T | null> {
+  return env.TEACHING_RESOLUTIONS.get(key, 'json');
+}
+
+async function kvPutJson(env: Env, key: string, value: unknown): Promise<void> {
+  await env.TEACHING_RESOLUTIONS.put(key, JSON.stringify(value));
+}
+
+async function kvListByPrefix<T = any>(env: Env, prefix: string): Promise<T[]> {
+  const records: T[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.TEACHING_RESOLUTIONS.list({ prefix, cursor });
+    const values = await Promise.all(page.keys.map(key => kvGetJson<T>(env, key.name)));
+    for (const value of values) if (value !== null) records.push(value);
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return records;
+}
+
+async function loadWorkerWeeklyConfig(env: Env): Promise<any> {
+  return (await kvGetJson(env, WEEKLY_CONFIG_KV_KEY)) || {
+    spreadsheetId: WEEKLY_SHEET_ID,
+    spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${WEEKLY_SHEET_ID}/edit`,
+    spreadsheetTitle: 'THEO DÕI XỬ LÝ CẢNH BÁO VỆ SINH',
+    appsScriptUrl: '', teamLeadersByFacility: {}, weekSyncHistory: {},
+  };
+}
+
+async function resolveEffectiveScriptUrl(env: Env, candidate?: unknown): Promise<string> {
+  if (typeof candidate === 'string' && candidate.trim()) return weeklyScriptUrl(candidate);
+  const auto = await kvGetJson<any>(env, AUTO_SYNC_SCRIPT_KV_KEY);
+  const weekly = await loadWorkerWeeklyConfig(env);
+  return weeklyScriptUrl(auto?.scriptUrl || weekly?.appsScriptUrl || IMAGE_REVIEW_SCRIPT_URL);
+}
+
+function getVietnamYesterdayDates(): { iso: string; dmy: string; dmyNoLeading: string } {
+  const yesterday = new Date(Date.now() + 7 * 3600_000 - 24 * 3600_000);
+  const y = yesterday.getUTCFullYear();
+  const month = yesterday.getUTCMonth() + 1;
+  const day = yesterday.getUTCDate();
+  const m = String(month).padStart(2, '0');
+  const d = String(day).padStart(2, '0');
+  return { iso: `${y}-${m}-${d}`, dmy: `${d}/${m}/${y}`, dmyNoLeading: `${day}/${month}/${y}` };
+}
+
+function buildWarningRecord(record: any, previousRecord?: any, preferredStatus?: string): any {
+  const now = new Date().toISOString();
+  const rawStatus = preferredStatus ?? record?.loaiTrangThai;
+  const status: 'chua_xu_ly' | 'da_nhac_nho' | 'loi_app' = ['chua_xu_ly', 'da_nhac_nho', 'loi_app'].includes(rawStatus)
+    ? rawStatus
+    : 'chua_xu_ly';
+  const reasons = (typeof record?.lyDoCanhBao === 'string' ? record.lyDoCanhBao.trim() : '')
+    || (previousRecord?.lyDoCanhBao || '');
+  const reasonCount = Number(record?.soLuotCanhBao);
+  const savedReasonCount = Number(previousRecord?.soLuotCanhBao);
+  const soLuotCanhBao = Number.isFinite(reasonCount) && reasonCount > 0
+    ? Math.min(50, Math.floor(reasonCount))
+    : Number.isFinite(savedReasonCount) && savedReasonCount > 0
+    ? Math.min(50, Math.floor(savedReasonCount))
+    : Math.max(1, reasons.split(';').filter(Boolean).length);
+
+  return {
+    id: `${record?.coSo || ''}_${record?.ngay || ''}`,
+    coSo: record?.coSo || '',
+    ngay: record?.ngay || '',
+    soLuotCanhBao,
+    lyDoCanhBao: reasons,
+    daNhacNho: status === 'da_nhac_nho',
+    loiApp: status === 'loi_app',
+    trangThai: status === 'da_nhac_nho' ? 'Đã nhắc nhở' : status === 'loi_app' ? 'Lỗi app' : 'Chưa nhận định',
+    loaiTrangThai: status,
+    thoiGianPhatHien: previousRecord?.thoiGianPhatHien || record?.thoiGianPhatHien || now,
+    thoiGianTich: status === 'chua_xu_ly' ? '' : (record?.thoiGianTich || now),
+    nguoiXuLy: status === 'chua_xu_ly' ? '' : (record?.nguoiXuLy || 'Quản lý kiểm tra'),
+    emailThucHien: status === 'chua_xu_ly' ? '' : (record?.emailThucHien || ''),
+    updatedAt: now,
+    syncedToSheet: false,
+  };
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -215,12 +300,7 @@ export default {
 
     // Weekly report writes go through the same versioned Apps Script used by the Express backend.
     if (url.pathname === '/api/weekly-warning-config' && request.method === 'GET') {
-      return weeklyJson({ success: true, config: {
-        spreadsheetId: WEEKLY_SHEET_ID,
-        spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/' + WEEKLY_SHEET_ID + '/edit',
-        spreadsheetTitle: 'THEO DÕI XỬ LÝ CẢNH BÁO VỆ SINH',
-        appsScriptUrl: '', teamLeadersByFacility: {}, weekSyncHistory: {},
-      } });
+      return weeklyJson({ success: true, config: await loadWorkerWeeklyConfig(env) });
     }
 
     if (url.pathname === '/api/weekly-warning-config' && request.method === 'POST') {
@@ -230,7 +310,7 @@ export default {
         const spreadsheetId = /^[a-zA-Z0-9_-]{10,120}$/.test(suppliedId) ? suppliedId : WEEKLY_SHEET_ID;
         const scriptUrl = typeof body?.appsScriptUrl === 'string' && body.appsScriptUrl.trim()
           ? weeklyScriptUrl(body.appsScriptUrl) : '';
-        return weeklyJson({
+        const result = {
           success: true,
           config: {
             spreadsheetId,
@@ -245,7 +325,9 @@ export default {
               ? body.weekSyncHistory : {},
             updatedAt: new Date().toISOString(),
           },
-        });
+        };
+        await kvPutJson(env, WEEKLY_CONFIG_KV_KEY, result.config);
+        return weeklyJson(result);
       } catch (error) {
         return weeklyJson({
           success: false,
