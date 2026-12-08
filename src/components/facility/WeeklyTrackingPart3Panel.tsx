@@ -37,6 +37,7 @@ import {
   AdminOffScheduleItem,
   AdminOffScheduleModal,
   findAdminScheduleForFacility,
+  getFacilityDutyForWeekday,
   loadAdminOffSchedule,
   saveAdminOffSchedule,
 } from './AdminOffScheduleModal';
@@ -737,7 +738,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       };
 
       entries.forEach(entry => {
-        const isCtvTurn = Boolean(offWeekday && entry.weekdayCode === offWeekday);
+        const isCtvTurn = getFacilityDutyForWeekday(facKey, entry.weekdayCode, adminSchedule).role === 'CTV';
         if (isCtvTurn) {
           if (entry.isNoCheckout) {
             ctvNoCheckout += 1;

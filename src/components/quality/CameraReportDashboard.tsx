@@ -108,6 +108,7 @@ export const CameraReportDashboard: React.FC<CameraReportDashboardProps> = ({
   };
 
   const hasCustomDateRange = Boolean(filters.startDate || filters.endDate);
+  const isCustomDateMode = hasCustomDateRange || filters.month === 'custom';
 
   const currentDateLabel = useMemo(() => {
     if (filters.startDate && filters.endDate) {
@@ -122,20 +123,20 @@ export const CameraReportDashboard: React.FC<CameraReportDashboardProps> = ({
     if (filters.month === 'current' || filters.month === currentMonthKey) {
       return `Tháng ${currentMonthKey} (Hiện tại)`;
     }
-    if (filters.month && filters.month !== 'all') {
+    if (filters.month && filters.month !== 'all' && filters.month !== 'custom') {
       return `Tháng ${filters.month}`;
     }
     return 'Toàn bộ thời gian';
   }, [filters.startDate, filters.endDate, filters.month, currentMonthKey]);
 
-  const monthSelectValue = hasCustomDateRange
+  const monthSelectValue = isCustomDateMode
     ? 'custom'
     : filters.month === 'current'
       ? currentMonthKey
       : filters.month;
 
   const hasActiveFilter =
-    hasCustomDateRange ||
+    isCustomDateMode ||
     Boolean(filters.selectedDate) ||
     Boolean(filters.week && filters.week !== 'all') ||
     (filters.month !== 'current' && filters.month !== currentMonthKey) ||
@@ -155,6 +156,7 @@ export const CameraReportDashboard: React.FC<CameraReportDashboardProps> = ({
       else nextStart = nextEnd;
     }
     onFilterChange({
+      month: 'custom',
       startDate: nextStart || undefined,
       endDate: nextEnd || undefined,
       selectedDate: undefined,
@@ -236,14 +238,43 @@ export const CameraReportDashboard: React.FC<CameraReportDashboardProps> = ({
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-[#1B5EA6] shrink-0" />
                 <label htmlFor="camera-month-select" className="text-xs font-bold text-slate-600 uppercase">
-                  Tháng:
+                  Thời gian:
                 </label>
                 <select
                   id="camera-month-select"
                   value={monthSelectValue}
                   onChange={(e) => {
                     const val = e.target.value;
-                    if (val === 'custom') return;
+                    if (val === 'custom') {
+                      const targetMonthKey =
+                        filters.month && filters.month !== 'current' && filters.month !== 'all' && filters.month !== 'custom'
+                          ? filters.month
+                          : currentMonthKey;
+                      const [mmStr, yyyyStr] = targetMonthKey.split('/');
+                      const mmNum = Number(mmStr);
+                      const yyyyNum = Number(yyyyStr);
+                      const now = new Date();
+                      const defaultStart =
+                        mmNum && yyyyNum
+                          ? `${yyyyStr}-${mmStr.padStart(2, '0')}-01`
+                          : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+                      const isCurrentTargetMonth =
+                        yyyyNum === now.getFullYear() && mmNum === now.getMonth() + 1;
+                      const lastDay =
+                        mmNum && yyyyNum ? new Date(yyyyNum, mmNum, 0).getDate() : now.getDate();
+                      const defaultEnd = isCurrentTargetMonth
+                        ? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+                        : `${yyyyStr}-${mmStr.padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+
+                      onFilterChange({
+                        month: 'custom',
+                        selectedDate: undefined,
+                        week: 'all',
+                        startDate: filters.startDate || defaultStart,
+                        endDate: filters.endDate || defaultEnd,
+                      });
+                      return;
+                    }
                     onFilterChange({
                       month: val === currentMonthKey ? 'current' : val,
                       selectedDate: undefined,
@@ -263,46 +294,52 @@ export const CameraReportDashboard: React.FC<CameraReportDashboardProps> = ({
                       </option>
                     ))}
                   <option value="all">Toàn bộ thời gian</option>
-                  {hasCustomDateRange && <option value="custom">Khoảng ngày tùy chọn</option>}
+                  <option value="custom">Từ ngày – Đến ngày (Tùy chọn)</option>
                 </select>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 border border-slate-200 rounded-lg px-2.5 py-1">
-                <label htmlFor="camera-start-date" className="text-xs font-bold text-slate-600">
-                  Từ:
-                </label>
-                <input
-                  id="camera-start-date"
-                  type="date"
-                  value={filters.startDate || ''}
-                  onChange={(e) => handleDateRangeChange('start', e.target.value)}
-                  aria-label="Từ ngày bắt đầu"
-                  className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer"
-                />
-                <span className="text-slate-300 mx-0.5">—</span>
-                <label htmlFor="camera-end-date" className="text-xs font-bold text-slate-600">
-                  Đến:
-                </label>
-                <input
-                  id="camera-end-date"
-                  type="date"
-                  value={filters.endDate || ''}
-                  onChange={(e) => handleDateRangeChange('end', e.target.value)}
-                  aria-label="Đến ngày kết thúc"
-                  className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer"
-                />
-                {hasCustomDateRange && (
+              {isCustomDateMode && (
+                <div className="flex flex-wrap items-center gap-1.5 bg-slate-50/80 border border-slate-200 rounded-lg px-2.5 py-1">
+                  <label htmlFor="camera-start-date" className="text-xs font-bold text-slate-600">
+                    Từ:
+                  </label>
+                  <input
+                    id="camera-start-date"
+                    type="date"
+                    value={filters.startDate || ''}
+                    onChange={(e) => handleDateRangeChange('start', e.target.value)}
+                    aria-label="Từ ngày bắt đầu"
+                    className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer"
+                  />
+                  <span className="text-slate-300 mx-0.5">—</span>
+                  <label htmlFor="camera-end-date" className="text-xs font-bold text-slate-600">
+                    Đến:
+                  </label>
+                  <input
+                    id="camera-end-date"
+                    type="date"
+                    value={filters.endDate || ''}
+                    onChange={(e) => handleDateRangeChange('end', e.target.value)}
+                    aria-label="Đến ngày kết thúc"
+                    className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer"
+                  />
                   <button
                     type="button"
-                    onClick={() => onFilterChange({ startDate: undefined, endDate: undefined })}
+                    onClick={() =>
+                      onFilterChange({
+                        month: 'current',
+                        startDate: undefined,
+                        endDate: undefined,
+                      })
+                    }
                     className="ml-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                    title="Xóa khoảng ngày tùy chọn"
-                    aria-label="Xóa khoảng ngày"
+                    title="Quay lại tháng hiện tại"
+                    aria-label="Đóng khoảng ngày tùy chọn"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Subject Segmented Tabs */}

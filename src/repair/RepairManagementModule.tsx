@@ -49,6 +49,7 @@ export const RepairManagementModule: React.FC<RepairManagementModuleProps> = ({ 
   const [selectedBranch, setSelectedBranch] = useState<string>('all');
   const [filterApproval, setFilterApproval] = useState<'all' | 'approved' | 'pending'>('all');
   const [filterRepair, setFilterRepair] = useState<'all' | 'repaired' | 'unrepaired'>('all');
+  const [timePreset, setTimePreset] = useState<string>('all');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
 
@@ -123,6 +124,20 @@ export const RepairManagementModule: React.FC<RepairManagementModuleProps> = ({ 
       if (p.coSo) set.add(p.coSo.trim());
     });
     return Array.from(set).sort();
+  }, [proposals]);
+
+  const availableMonths = useMemo(() => {
+    const map = new Map<string, string>();
+    proposals.forEach((p) => {
+      const d = parseDateDMY(p.ngay);
+      if (!d) return;
+      const yyyy = String(d.getFullYear());
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      map.set(`${yyyy}-${mm}`, `Tháng ${mm}/${yyyy}`);
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([value, label]) => ({ value, label }));
   }, [proposals]);
 
   // Filtered dataset
@@ -235,12 +250,13 @@ export const RepairManagementModule: React.FC<RepairManagementModuleProps> = ({ 
     setSelectedBranch('all');
     setFilterApproval('all');
     setFilterRepair('all');
+    setTimePreset('all');
     setStartDate('');
     setEndDate('');
     showToast('Đã đặt lại bộ lọc');
   };
 
-  const isFiltered = Boolean(searchQuery || selectedBranch !== 'all' || filterApproval !== 'all' || filterRepair !== 'all' || startDate || endDate);
+  const isFiltered = Boolean(searchQuery || selectedBranch !== 'all' || filterApproval !== 'all' || filterRepair !== 'all' || timePreset !== 'all' || startDate || endDate);
 
   return (
     <div className="min-h-screen bg-slate-100/70 text-slate-900 pb-20 antialiased font-sans">
@@ -594,29 +610,66 @@ export const RepairManagementModule: React.FC<RepairManagementModuleProps> = ({ 
               {/* Date Filters Row */}
               <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                  <span className="text-slate-500 font-semibold">Lọc ngày đề xuất:</span>
+                  <span className="text-slate-500 font-semibold">Thời gian:</span>
 
-                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
-                    <span className="text-slate-500">Từ:</span>
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      className="bg-transparent text-xs text-slate-800 font-medium focus:outline-none"
-                    />
-                  </div>
+                  <select
+                    value={timePreset}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTimePreset(val);
+                      if (val === 'all') {
+                        setStartDate('');
+                        setEndDate('');
+                      } else if (val === 'custom') {
+                        if (!startDate && !endDate) {
+                          const now = new Date();
+                          const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                          setStartDate(`${ym}-01`);
+                          setEndDate(`${ym}-${String(now.getDate()).padStart(2, '0')}`);
+                        }
+                      } else {
+                        const [yyyyStr, mmStr] = val.split('-');
+                        const lastDay = new Date(Number(yyyyStr), Number(mmStr), 0).getDate();
+                        setStartDate(`${yyyyStr}-${mmStr}-01`);
+                        setEndDate(`${yyyyStr}-${mmStr}-${String(lastDay).padStart(2, '0')}`);
+                      }
+                    }}
+                    className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer"
+                  >
+                    <option value="all">Toàn bộ thời gian</option>
+                    {availableMonths.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                    <option value="custom">Từ ngày – Đến ngày (Tùy chọn)</option>
+                  </select>
 
-                  <span className="text-slate-400">→</span>
+                  {timePreset === 'custom' && (
+                    <>
+                      <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+                        <span className="text-slate-500">Từ:</span>
+                        <input
+                          type="date"
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          className="bg-transparent text-xs text-slate-800 font-medium focus:outline-none cursor-pointer"
+                        />
+                      </div>
 
-                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
-                    <span className="text-slate-500">Đến:</span>
-                    <input
-                      type="date"
-                      value={endDate}
-                      onChange={(e) => setEndDate(e.target.value)}
-                      className="bg-transparent text-xs text-slate-800 font-medium focus:outline-none"
-                    />
-                  </div>
+                      <span className="text-slate-400">→</span>
+
+                      <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1">
+                        <span className="text-slate-500">Đến:</span>
+                        <input
+                          type="date"
+                          value={endDate}
+                          onChange={(e) => setEndDate(e.target.value)}
+                          className="bg-transparent text-xs text-slate-800 font-medium focus:outline-none cursor-pointer"
+                        />
+                      </div>
+                    </>
+                  )}
 
                   {isFiltered && (
                     <button

@@ -29,13 +29,40 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   totalFilteredCount,
 }) => {
   const hasCustomDateRange = Boolean(filters.tuNgay || filters.denNgay);
+  const isCustomDateMode = filters.thang === 'custom' || hasCustomDateRange;
   const currentMonthLabel = (() => {
     const now = new Date();
     return `Tháng ${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
   })();
 
   const handleMonthChange = (thang: string) => {
-    if (thang === 'custom') return;
+    if (thang === 'custom') {
+      const parsed = filters.thang.match(/(\d{1,2})\/(\d{4})/);
+      const now = new Date();
+      const mmNum = parsed ? Number(parsed[1]) : now.getMonth() + 1;
+      const yyyyNum = parsed ? Number(parsed[2]) : now.getFullYear();
+      const mmStr = String(mmNum).padStart(2, '0');
+      const yyyyStr = String(yyyyNum);
+      const isCurrentTargetMonth =
+        yyyyNum === now.getFullYear() && mmNum === now.getMonth() + 1;
+      const lastDay = new Date(yyyyNum, mmNum, 0).getDate();
+      const defaultFrom = `${yyyyStr}-${mmStr}-01`;
+      const defaultTo = isCurrentTargetMonth
+        ? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+        : `${yyyyStr}-${mmStr}-${String(lastDay).padStart(2, '0')}`;
+
+      onFilterChange({
+        ...filters,
+        thang: 'custom',
+        tuNgay: filters.tuNgay || defaultFrom,
+        denNgay: filters.denNgay || defaultTo,
+        khuVuc: 'all',
+        trangThai: 'all',
+        searchQuery: '',
+      });
+      return;
+    }
+
     onFilterChange({
       ...filters,
       thang,
@@ -66,7 +93,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     }
     onFilterChange({
       ...filters,
-      thang: nextFrom || nextTo ? 'custom' : currentMonthLabel,
+      thang: 'custom',
       tuNgay: nextFrom,
       denNgay: nextTo,
     });
@@ -85,7 +112,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   };
 
   const isFiltered =
-    hasCustomDateRange ||
+    isCustomDateMode ||
     filters.thang !== currentMonthLabel ||
     filters.coSo !== 'all';
 
@@ -114,60 +141,66 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         )}
       </div>
 
-      {/* Filter Controls Grid: Tháng, Từ ngày, Đến ngày & Cơ sở kiểm tra */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mt-4 items-end">
+      {/* Filter Controls Grid: Tháng / Thời gian (+ Từ ngày / Đến ngày khi chọn tùy chọn) & Cơ sở kiểm tra */}
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          isCustomDateMode ? 'lg:grid-cols-4' : 'lg:grid-cols-2'
+        } gap-3.5 mt-4 items-end`}
+      >
         <CustomSelect
-          label="Tháng"
+          label="Tháng / Thời gian"
           icon={<Calendar className="w-3.5 h-3.5 text-blue-600" />}
-          value={hasCustomDateRange ? 'custom' : filters.thang}
+          value={isCustomDateMode ? 'custom' : filters.thang}
           onChange={handleMonthChange}
           options={[
             { value: 'all', label: 'Tất cả các tháng' },
             ...availableMonths.map((m) => ({ value: m, label: m })),
-            ...(hasCustomDateRange ? [{ value: 'custom', label: 'Khoảng ngày tùy chọn' }] : []),
+            { value: 'custom', label: 'Từ ngày – Đến ngày (Tùy chọn)' },
           ]}
         />
 
-        <div>
-          <label htmlFor="facility-start-date" className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
-            <Calendar className="w-3.5 h-3.5 text-blue-600" />
-            <span>Từ ngày</span>
-          </label>
-          <input
-            id="facility-start-date"
-            type="date"
-            value={filters.tuNgay || ''}
-            onChange={(e) => handleDateChange('from', e.target.value)}
-            className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all cursor-pointer"
-          />
-        </div>
+        {isCustomDateMode && (
+          <>
+            <div>
+              <label htmlFor="facility-start-date" className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
+                <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                <span>Từ ngày</span>
+              </label>
+              <input
+                id="facility-start-date"
+                type="date"
+                value={filters.tuNgay || ''}
+                onChange={(e) => handleDateChange('from', e.target.value)}
+                className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all cursor-pointer"
+              />
+            </div>
 
-        <div>
-          <div className="flex items-center justify-between mb-1">
-            <label htmlFor="facility-end-date" className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5 text-blue-600" />
-              <span>Đến ngày</span>
-            </label>
-            {hasCustomDateRange && (
-              <button
-                type="button"
-                onClick={() => handleMonthChange(currentMonthLabel)}
-                className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-0.5 cursor-pointer"
-                title="Xóa khoảng ngày tùy chọn"
-              >
-                <X className="w-3 h-3" />
-                <span>Xóa</span>
-              </button>
-            )}
-          </div>
-          <input
-            id="facility-end-date"
-            type="date"
-            value={filters.denNgay || ''}
-            onChange={(e) => handleDateChange('to', e.target.value)}
-            className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all cursor-pointer"
-          />
-        </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="facility-end-date" className="text-xs font-semibold text-slate-600 flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Đến ngày</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => handleMonthChange(currentMonthLabel)}
+                  className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-0.5 cursor-pointer"
+                  title="Quay lại tháng hiện tại"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Đóng</span>
+                </button>
+              </div>
+              <input
+                id="facility-end-date"
+                type="date"
+                value={filters.denNgay || ''}
+                onChange={(e) => handleDateChange('to', e.target.value)}
+                className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all cursor-pointer"
+              />
+            </div>
+          </>
+        )}
 
         <CustomSelect
           label="Cơ sở kiểm tra"

@@ -42,11 +42,16 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     return [...availableBase, ...extras];
   }, [courses]);
 
+  const [forceCustomMode, setForceCustomMode] = React.useState(false);
+
+  const isCustomDateMode = forceCustomMode || selectedMonthKey === 'custom';
+
   const startValue = filters.start === 'all' ? '' : filters.start;
   const endValue = filters.end === 'all' ? '' : filters.end;
 
   const handleDateChange = (type: 'start' | 'end', value: string) => {
     if (!value) {
+      setForceCustomMode(false);
       onSelectMonth('all');
       return;
     }
@@ -61,6 +66,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       else nextStart = nextEnd;
     }
 
+    setForceCustomMode(true);
     onFilterChange({ start: nextStart, end: nextEnd });
   };
 
@@ -87,57 +93,78 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </div>
       </div>
 
-      <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3 items-end">
+      <div
+        className={`p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${
+          isCustomDateMode ? 'xl:grid-cols-7' : 'xl:grid-cols-5'
+        } gap-3 items-end`}
+      >
         <label className="flex flex-col gap-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
             Tháng / Thời gian
           </span>
           <select
-            value={selectedMonthKey}
+            value={isCustomDateMode ? 'custom' : selectedMonthKey}
             onChange={(e) => {
-              if (e.target.value !== 'custom') {
-                onSelectMonth(e.target.value);
+              const val = e.target.value;
+              if (val === 'custom') {
+                setForceCustomMode(true);
+                if (filters.start === 'all' || filters.end === 'all') {
+                  const fallback = monthOptions[0];
+                  if (fallback) {
+                    onFilterChange({ start: fallback.start, end: fallback.end });
+                  } else {
+                    const now = new Date();
+                    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                    const today = `${ym}-${String(now.getDate()).padStart(2, '0')}`;
+                    onFilterChange({ start: `${ym}-01`, end: today });
+                  }
+                }
+                return;
               }
+              setForceCustomMode(false);
+              onSelectMonth(val);
             }}
             className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0]"
           >
             <option value="all">Toàn bộ thời gian</option>
-            {selectedMonthKey === 'custom' && (
-              <option value="custom">Khoảng ngày tùy chọn</option>
-            )}
             {monthOptions.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
             ))}
+            <option value="custom">Từ ngày – Đến ngày (Tùy chọn)</option>
           </select>
         </label>
 
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
-            Từ ngày
-          </span>
-          <input
-            type="date"
-            value={startValue}
-            onChange={(e) => handleDateChange('start', e.target.value)}
-            aria-label="Từ ngày bắt đầu"
-            className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0] cursor-pointer"
-          />
-        </label>
+        {isCustomDateMode && (
+          <>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
+                Từ ngày
+              </span>
+              <input
+                type="date"
+                value={startValue}
+                onChange={(e) => handleDateChange('start', e.target.value)}
+                aria-label="Từ ngày bắt đầu"
+                className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0] cursor-pointer"
+              />
+            </label>
 
-        <label className="flex flex-col gap-1.5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
-            Đến ngày
-          </span>
-          <input
-            type="date"
-            value={endValue}
-            onChange={(e) => handleDateChange('end', e.target.value)}
-            aria-label="Đến ngày kết thúc"
-            className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0] cursor-pointer"
-          />
-        </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
+                Đến ngày
+              </span>
+              <input
+                type="date"
+                value={endValue}
+                onChange={(e) => handleDateChange('end', e.target.value)}
+                aria-label="Đến ngày kết thúc"
+                className="h-10 px-3 rounded-lg border border-[#DCE6ED] bg-white text-sm font-semibold text-[#1A3A5C] tabular-nums focus:outline-none focus:border-[#3EA8E0] cursor-pointer"
+              />
+            </label>
+          </>
+        )}
 
         <label className="flex flex-col gap-1.5">
           <span className="text-[11px] font-bold uppercase tracking-wider text-[#647D90]">
@@ -195,7 +222,10 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
 
         <button
           type="button"
-          onClick={onReset}
+          onClick={() => {
+            setForceCustomMode(false);
+            onReset();
+          }}
           className="h-10 px-4 rounded-lg bg-[#1A3A5C] hover:bg-[#1B5EA6] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
           title="Đặt lại về mặc định tháng hiện tại"
         >

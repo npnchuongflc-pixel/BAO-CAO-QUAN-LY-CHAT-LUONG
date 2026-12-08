@@ -40,6 +40,8 @@ export interface FacilityDayStatusRecord {
   dailyTarget: number | null;
   isDayOff?: boolean;
   scheduleNote?: string;
+  dutyRole?: 'Admin' | 'CTV';
+  dutyAdminName?: string;
   status: DayComplianceStatus;
   rawCount: number;
   photoCompletedItems: number;

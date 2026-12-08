@@ -90,6 +90,31 @@ export function findAdminScheduleForFacility(
   return direct || null;
 }
 
+export type FacilityDutyRole = 'Admin' | 'CTV';
+
+export interface FacilityDutyInfo {
+  role: FacilityDutyRole;
+  adminName: string;
+  offWeekday: string;
+}
+
+export function getFacilityDutyForWeekday(
+  facilityName: string,
+  weekdayCode: string,
+  schedule: AdminOffScheduleItem[],
+): FacilityDutyInfo {
+  const sched = findAdminScheduleForFacility(facilityName, schedule);
+  const offWeekday = sched?.offWeekday || '';
+  const adminName = sched?.adminName || 'Admin phụ trách';
+  const normalizedDay = normalizeWeekdayCode(weekdayCode) || weekdayCode;
+  const isCtv = Boolean(offWeekday && normalizedDay && normalizedDay === offWeekday);
+  return {
+    role: isCtv ? 'CTV' : 'Admin',
+    adminName,
+    offWeekday,
+  };
+}
+
 interface AdminOffScheduleModalProps {
   isOpen: boolean;
   onClose: () => void;

@@ -1,14 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   Building2,
   ChevronLeft,
   ChevronRight,
+  Crown,
   Eye,
-  Filter,
+  Palette,
   Search,
-  ShieldAlert,
-  UserCheck,
   Users,
 } from 'lucide-react';
 import { TeachingAuditItem, TeachingFilterState } from '../../types';
@@ -24,7 +22,6 @@ interface CameraPart2AlertsProps {
 
 type AlertMode = 'teacher' | 'facility';
 type WeekFilter = 'all' | '1' | '2' | '3' | '4';
-type SeverityFilter = 'all' | 'high' | 'medium' | 'low';
 
 export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
   filteredData,
@@ -36,10 +33,12 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
   // 2 lựa chọn theo yêu cầu: 1 = Cảnh báo cá nhân vi phạm; 2 = Cảnh báo cơ sở vi phạm
   const [alertMode, setAlertMode] = useState<AlertMode>('teacher');
   const [weekFilter, setWeekFilter] = useState<WeekFilter>('all');
-  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [drawPage, setDrawPage] = useState(1);
+  const [chessPage, setChessPage] = useState(1);
   const pageSize = 12;
+  const splitPageSize = 10;
 
   const isSingleMonthMode = Boolean(
     !filters.startDate &&
@@ -257,22 +256,29 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
 
   const filteredTeachers = useMemo(() => {
     return teacherAlertRows.filter((row) => {
-      if (severityFilter !== 'all' && row.severityLevel !== severityFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const hit =
           row.teacherName.toLowerCase().includes(q) ||
-          row.facilitiesList.some((f) => f.toLowerCase().includes(q)) ||
           row.topCategoryText.toLowerCase().includes(q);
         if (!hit) return false;
       }
       return true;
     });
-  }, [teacherAlertRows, severityFilter, searchQuery]);
+  }, [teacherAlertRows, searchQuery]);
+
+  const filteredDrawTeachers = useMemo(
+    () => filteredTeachers.filter((t) => t.subject !== 'Cờ'),
+    [filteredTeachers]
+  );
+
+  const filteredChessTeachers = useMemo(
+    () => filteredTeachers.filter((t) => t.subject === 'Cờ'),
+    [filteredTeachers]
+  );
 
   const filteredFacilities = useMemo(() => {
     return facilityAlertRows.violatingFacilities.filter((row) => {
-      if (severityFilter !== 'all' && row.severityLevel !== severityFilter) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const hit =
@@ -282,22 +288,36 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
       }
       return true;
     });
-  }, [facilityAlertRows.violatingFacilities, severityFilter, searchQuery]);
+  }, [facilityAlertRows.violatingFacilities, searchQuery]);
 
-  const activeListLength =
-    alertMode === 'teacher' ? filteredTeachers.length : filteredFacilities.length;
+  const activeListLength = filteredFacilities.length;
   const totalPages = Math.max(1, Math.ceil(activeListLength / pageSize));
   const safePage = Math.min(page, totalPages);
 
-  const pagedTeachers = useMemo(() => {
-    const start = (safePage - 1) * pageSize;
-    return filteredTeachers.slice(start, start + pageSize);
-  }, [filteredTeachers, safePage]);
+  const drawTotalPages = Math.max(1, Math.ceil(filteredDrawTeachers.length / splitPageSize));
+  const safeDrawPage = Math.min(drawPage, drawTotalPages);
+  const pagedDrawTeachers = useMemo(() => {
+    const start = (safeDrawPage - 1) * splitPageSize;
+    return filteredDrawTeachers.slice(start, start + splitPageSize);
+  }, [filteredDrawTeachers, safeDrawPage]);
+
+  const chessTotalPages = Math.max(1, Math.ceil(filteredChessTeachers.length / splitPageSize));
+  const safeChessPage = Math.min(chessPage, chessTotalPages);
+  const pagedChessTeachers = useMemo(() => {
+    const start = (safeChessPage - 1) * splitPageSize;
+    return filteredChessTeachers.slice(start, start + splitPageSize);
+  }, [filteredChessTeachers, safeChessPage]);
 
   const pagedFacilities = useMemo(() => {
     const start = (safePage - 1) * pageSize;
     return filteredFacilities.slice(start, start + pageSize);
   }, [filteredFacilities, safePage]);
+
+  const resetAllPages = () => {
+    setPage(1);
+    setDrawPage(1);
+    setChessPage(1);
+  };
 
   const renderSeverityLabel = (level: 'high' | 'medium' | 'low') => {
     if (level === 'high') {
@@ -323,6 +343,8 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
 
   const teacherHighCount = teacherAlertRows.filter((t) => t.severityLevel === 'high').length;
   const teacherMediumCount = teacherAlertRows.filter((t) => t.severityLevel === 'medium').length;
+  const drawTeacherRowsAll = teacherAlertRows.filter((t) => t.subject !== 'Cờ');
+  const chessTeacherRowsAll = teacherAlertRows.filter((t) => t.subject === 'Cờ');
   const facilityHighCount = facilityAlertRows.violatingFacilities.filter((f) => f.severityLevel === 'high').length;
 
   return (
@@ -353,7 +375,7 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
             aria-selected={alertMode === 'teacher'}
             onClick={() => {
               setAlertMode('teacher');
-              setPage(1);
+              resetAllPages();
             }}
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               alertMode === 'teacher'
@@ -370,7 +392,7 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
             aria-selected={alertMode === 'facility'}
             onClick={() => {
               setAlertMode('facility');
-              setPage(1);
+              resetAllPages();
             }}
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               alertMode === 'facility'
@@ -393,8 +415,13 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Cá nhân có vi phạm
               </div>
-              <div className="text-xl font-extrabold text-[#1A3A5C] font-mono tabular-nums mt-0.5">
-                {teacherAlertRows.length} <span className="text-xs font-medium text-slate-500">giáo viên</span>
+              <div className="text-xl font-extrabold text-[#1A3A5C] font-mono tabular-nums mt-0.5 flex items-baseline justify-between gap-2 flex-wrap">
+                <span>
+                  {teacherAlertRows.length} <span className="text-xs font-medium text-slate-500">giáo viên</span>
+                </span>
+                <span className="text-[11px] font-sans font-semibold text-slate-500">
+                  Vẽ {drawTeacherRowsAll.length} · Cờ {chessTeacherRowsAll.length}
+                </span>
               </div>
             </div>
             <div className="p-3.5">
@@ -417,9 +444,15 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Tổng lượt vi phạm
               </div>
-              <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums mt-0.5">
-                {teacherAlertRows.reduce((s, t) => s + t.violations, 0)}{' '}
-                <span className="text-xs font-medium text-slate-500">lượt</span>
+              <div className="text-xl font-extrabold text-slate-900 font-mono tabular-nums mt-0.5 flex items-baseline justify-between gap-2 flex-wrap">
+                <span>
+                  {teacherAlertRows.reduce((s, t) => s + t.violations, 0)}{' '}
+                  <span className="text-xs font-medium text-slate-500">lượt</span>
+                </span>
+                <span className="text-[11px] font-sans font-semibold text-slate-500">
+                  Vẽ {drawTeacherRowsAll.reduce((s, t) => s + t.violations, 0)} · Cờ{' '}
+                  {chessTeacherRowsAll.reduce((s, t) => s + t.violations, 0)}
+                </span>
               </div>
             </div>
           </div>
@@ -464,7 +497,7 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
           </div>
         )}
 
-        {/* Toolbar: Week filter (4 weeks/month) + Severity + Search */}
+        {/* Toolbar: Week filter (4 weeks/month) + Search */}
         <div className="p-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {isSingleMonthMode && (
@@ -475,7 +508,7 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
                     type="button"
                     onClick={() => {
                       setWeekFilter(wk);
-                      setPage(1);
+                      resetAllPages();
                     }}
                     className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       weekFilter === wk
@@ -488,23 +521,6 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
                 ))}
               </div>
             )}
-
-            <div className="inline-flex items-center gap-1.5">
-              <Filter className="w-3.5 h-3.5 text-slate-400" />
-              <select
-                value={severityFilter}
-                onChange={(e) => {
-                  setSeverityFilter(e.target.value as SeverityFilter);
-                  setPage(1);
-                }}
-                className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-[#1B5EA6]"
-              >
-                <option value="all">Tất cả mức độ cảnh báo</option>
-                <option value="high">Cảnh báo cao</option>
-                <option value="medium">Cần lưu ý</option>
-                <option value="low">Nhắc nhở</option>
-              </select>
-            </div>
           </div>
 
           <div className="relative w-full sm:w-64">
@@ -514,11 +530,11 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
-                setPage(1);
+                resetAllPages();
               }}
               placeholder={
                 alertMode === 'teacher'
-                  ? 'Tìm tên giáo viên, cơ sở, lỗi...'
+                  ? 'Tìm tên giáo viên, lỗi...'
                   : 'Tìm tên cơ sở, nhóm lỗi...'
               }
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1B5EA6]"
@@ -527,217 +543,290 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
         </div>
 
         {/* Table Body */}
-        <div className="overflow-x-auto">
-          {alertMode === 'teacher' ? (
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase font-bold text-slate-600">
-                  <th className="py-2.5 px-3 text-center w-10">#</th>
-                  <th className="py-2.5 px-3 min-w-[170px]">Giáo viên</th>
-                  <th className="py-2.5 px-2.5 text-center w-20">Bộ môn</th>
-                  <th className="py-2.5 px-3 min-w-[150px]">Cơ sở</th>
-                  <th className="py-2.5 px-2.5 text-right w-28">Vi phạm / Tổng ca</th>
-                  <th className="py-2.5 px-2.5 text-right w-24">Tỷ lệ VP</th>
-                  <th className="py-2.5 px-3 text-center w-32">Mức độ</th>
-                  <th className="py-2.5 px-3 min-w-[180px]">Lỗi thường gặp</th>
-                  <th className="py-2.5 px-2.5 text-center w-28">Xử lý</th>
-                  <th className="py-2.5 px-3 text-center w-28">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-800">
-                {pagedTeachers.map((t, idx) => (
-                  <tr
-                    key={t.teacherName}
-                    onClick={() => onSelectTeacherModal(t.teacherName)}
-                    className="hover:bg-slate-50 cursor-pointer transition-colors"
+        {alertMode === 'teacher' ? (
+          <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-200">
+            {[
+              {
+                key: 'draw',
+                title: 'Khối Mỹ Thuật (Vẽ)',
+                icon: <Palette className="w-4 h-4 text-orange-600 shrink-0" />,
+                headerBg: 'bg-orange-50/70',
+                titleClass: 'text-orange-900',
+                badgeClass: 'bg-orange-100 text-orange-800 border-orange-200',
+                allRows: filteredDrawTeachers,
+                pagedRows: pagedDrawTeachers,
+                safeSubPage: safeDrawPage,
+                totalSubPages: drawTotalPages,
+                onPageChange: setDrawPage,
+                emptyText: 'Không có giáo viên Mỹ Thuật vi phạm trong bộ lọc hiện tại.',
+              },
+              {
+                key: 'chess',
+                title: 'Khối Cờ Vua (Cờ)',
+                icon: <Crown className="w-4 h-4 text-[#1B5EA6] shrink-0" />,
+                headerBg: 'bg-sky-50/70',
+                titleClass: 'text-[#1A3A5C]',
+                badgeClass: 'bg-sky-100 text-[#1B5EA6] border-sky-200',
+                allRows: filteredChessTeachers,
+                pagedRows: pagedChessTeachers,
+                safeSubPage: safeChessPage,
+                totalSubPages: chessTotalPages,
+                onPageChange: setChessPage,
+                emptyText: 'Không có giáo viên Cờ Vua vi phạm trong bộ lọc hiện tại.',
+              },
+            ].map((panel) => {
+              const totalViolationsInPanel = panel.allRows.reduce((s, r) => s + r.violations, 0);
+              return (
+                <div key={panel.key} className="flex flex-col min-w-0">
+                  {/* Panel Subject Header */}
+                  <div
+                    className={`px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 ${panel.headerBg}`}
                   >
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-400">
-                      {(safePage - 1) * pageSize + idx + 1}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="font-bold text-slate-900">{t.teacherName}</div>
-                      <div className="text-[11px] text-slate-500">{t.teacherRank}</div>
-                    </td>
-                    <td className="py-2.5 px-2.5 text-center font-medium text-slate-700">
-                      {t.subject === 'Cờ' ? 'Cờ Vua' : 'Mỹ Thuật'}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-700">
-                      <div className="truncate max-w-[200px]" title={t.facilitiesList.join(', ')}>
-                        {t.facilitiesList.join(', ')}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
-                      <strong className="text-rose-700">{t.violations}</strong>
-                      <span className="text-slate-400"> / {t.totalAudits}</span>
-                      {t.severeCount > 0 && (
-                        <div className="text-[10px] text-rose-600 font-semibold">
-                          {t.severeCount} nghiêm trọng
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums font-bold text-slate-800">
-                      {t.violationRate}%
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      {renderSeverityLabel(t.severityLevel)}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600">
-                      <div className="truncate max-w-[220px]" title={t.topCategoryText}>
-                        {t.topCategoryText || 'Khác'}
-                      </div>
-                      {t.latestDateStr && (
-                        <div className="text-[10.5px] text-slate-400 font-mono">
-                          Gần nhất: {t.latestDateStr}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-center font-mono tabular-nums text-[11px]">
-                      <span className="text-emerald-700 font-semibold">{t.handledCount} xong</span>
-                      {t.pendingCount > 0 && (
-                        <span className="text-rose-600 block">{t.pendingCount} chờ</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectTeacherModal(t.teacherName);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#1B5EA6] bg-sky-50 hover:bg-[#1B5EA6] hover:text-white border border-sky-200 transition-colors cursor-pointer whitespace-nowrap"
+                    <div className="flex items-center gap-2 min-w-0">
+                      {panel.icon}
+                      <h4 className={`text-xs font-extrabold uppercase tracking-wide truncate ${panel.titleClass}`}>
+                        {panel.title}
+                      </h4>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold font-mono tabular-nums border ${panel.badgeClass}`}
                       >
-                        <Eye className="w-3 h-3" />
-                        <span>Chi tiết</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {pagedTeachers.length === 0 && (
-                  <tr>
-                    <td colSpan={10} className="py-10 text-center text-slate-400">
-                      Không có giáo viên vi phạm nào trong phạm vi bộ lọc hiện tại.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          ) : (
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase font-bold text-slate-600">
-                  <th className="py-2.5 px-3 text-center w-10">#</th>
-                  <th className="py-2.5 px-3 min-w-[180px]">Cơ sở</th>
-                  <th className="py-2.5 px-2.5 text-right w-28">Vi phạm / Lượt</th>
-                  <th className="py-2.5 px-2.5 text-right w-24">Tỷ lệ VP</th>
-                  <th className="py-2.5 px-2.5 text-right w-28">Nghiêm trọng</th>
-                  <th className="py-2.5 px-2.5 text-right w-28">GV vi phạm</th>
-                  <th className="py-2.5 px-3 text-center w-32">Mức độ</th>
-                  <th className="py-2.5 px-3 min-w-[200px]">Nhóm lỗi phổ biến</th>
-                  <th className="py-2.5 px-2.5 text-center w-28">Xử lý</th>
-                  <th className="py-2.5 px-3 text-center w-32">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-800">
-                {pagedFacilities.map((f, idx) => (
-                  <tr key={f.facility} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-400">
-                      {(safePage - 1) * pageSize + idx + 1}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900">{f.facility}</td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
-                      <strong className="text-rose-700">{f.violations}</strong>
-                      <span className="text-slate-400"> / {f.totalAudits}</span>
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums font-bold text-slate-800">
-                      {f.violationRate}%
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
-                      {f.severeCount > 0 ? (
-                        <strong className="text-rose-700">{f.severeCount} ca</strong>
-                      ) : (
-                        <span className="text-slate-400">0</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
-                      <strong>{f.violatingTeachersCount}</strong>
-                      <span className="text-slate-400"> / {f.totalTeachersCount}</span>
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      {renderSeverityLabel(f.severityLevel)}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600">
-                      <div className="truncate max-w-[240px]" title={f.topCategoryText}>
-                        {f.topCategoryText || 'Khác'}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-2.5 text-center font-mono tabular-nums text-[11px]">
-                      <span className="text-emerald-700 font-semibold">{f.handledCount} xong</span>
-                      {f.pendingCount > 0 && (
-                        <span className="text-rose-600 block">{f.pendingCount} chờ</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onFilterChange({
-                            facility: filters.facility === f.facility ? 'all' : f.facility,
-                          });
-                        }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                          filters.facility === f.facility
-                            ? 'bg-amber-600 text-white border-amber-600'
-                            : 'text-[#1B5EA6] bg-sky-50 hover:bg-[#1B5EA6] hover:text-white border-sky-200'
-                        }`}
-                      >
-                        {filters.facility === f.facility ? 'Bỏ lọc cơ sở' : 'Lọc cơ sở'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {pagedFacilities.length === 0 && (
-                  <tr>
-                    <td colSpan={10} className="py-10 text-center text-slate-400">
-                      Tất cả cơ sở trong bộ lọc đều đạt chuẩn, không có vi phạm.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          )}
-        </div>
+                        {panel.allRows.length} GV · {totalViolationsInPanel} lượt VP
+                      </span>
+                    </div>
+                  </div>
 
-        {/* Pagination */}
-        <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-          <span className="font-mono tabular-nums">
-            {activeListLength > 0
-              ? `Hiển thị ${(safePage - 1) * pageSize + 1}–${Math.min(safePage * pageSize, activeListLength)} / ${activeListLength} ${alertMode === 'teacher' ? 'giáo viên' : 'cơ sở'}`
-              : '0 kết quả'}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              <span>Trước</span>
-            </button>
-            <span className="px-2 font-mono font-bold text-slate-700">
-              {safePage} / {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-            >
-              <span>Sau</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
+                  {/* Compact Split Table */}
+                  <div className="overflow-x-auto flex-1">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[10.5px] uppercase font-bold text-slate-600">
+                          <th className="py-2 px-2 text-center w-8">#</th>
+                          <th className="py-2 px-2.5 min-w-[145px]">Giáo viên</th>
+                          <th className="py-2 px-2 text-right w-[86px]">VP / Ca</th>
+                          <th className="py-2 px-2.5 min-w-[160px]">Lỗi thường gặp</th>
+                          <th className="py-2 px-2 text-center w-[68px]">Chi tiết</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-800">
+                        {panel.pagedRows.map((t, idx) => (
+                          <tr
+                            key={t.teacherName}
+                            onClick={() => onSelectTeacherModal(t.teacherName)}
+                            className="hover:bg-slate-50 cursor-pointer transition-colors"
+                          >
+                            <td className="py-2 px-2 text-center font-mono text-[11px] text-slate-400">
+                              {(panel.safeSubPage - 1) * splitPageSize + idx + 1}
+                            </td>
+                            <td className="py-2 px-2.5 max-w-[200px]">
+                              <div className="font-bold text-slate-900 leading-snug">{t.teacherName}</div>
+                              {t.teacherRank && (
+                                <div className="text-[10.5px] text-slate-500 mt-0.5">{t.teacherRank}</div>
+                              )}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                              <div>
+                                <strong className="text-rose-700">{t.violations}</strong>
+                                <span className="text-slate-400">/{t.totalAudits}</span>
+                              </div>
+                              <div className="text-[10.5px] font-bold text-slate-600">
+                                {t.violationRate}%
+                                {t.severeCount > 0 && (
+                                  <span className="text-rose-600 ml-1">({t.severeCount} NT)</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2.5 text-slate-700 max-w-[240px]">
+                              <div className="truncate text-[11.5px]" title={t.topCategoryText}>
+                                {t.topCategoryText || 'Khác'}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2 text-center">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onSelectTeacherModal(t.teacherName);
+                                }}
+                                title={`Xem chi tiết vi phạm của ${t.teacherName}`}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#1B5EA6] bg-sky-50 hover:bg-[#1B5EA6] hover:text-white border border-sky-200 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>Xem</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {panel.pagedRows.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="py-10 text-center text-slate-400 text-xs px-4">
+                              {panel.emptyText}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Panel Footer Pagination */}
+                  <div className="px-3.5 py-2.5 border-t border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                    <span className="font-mono tabular-nums">
+                      {panel.allRows.length > 0
+                        ? `${(panel.safeSubPage - 1) * splitPageSize + 1}–${Math.min(
+                            panel.safeSubPage * splitPageSize,
+                            panel.allRows.length
+                          )} / ${panel.allRows.length} GV`
+                        : '0 GV'}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={panel.safeSubPage <= 1}
+                        onClick={() => panel.onPageChange((p) => Math.max(1, p - 1))}
+                        className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3 h-3" />
+                        <span>Trước</span>
+                      </button>
+                      <span className="px-1.5 font-mono font-bold text-slate-700">
+                        {panel.safeSubPage}/{panel.totalSubPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={panel.safeSubPage >= panel.totalSubPages}
+                        onClick={() => panel.onPageChange((p) => Math.min(panel.totalSubPages, p + 1))}
+                        className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                      >
+                        <span>Sau</span>
+                        <ChevronRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase font-bold text-slate-600">
+                    <th className="py-2.5 px-3 text-center w-10">#</th>
+                    <th className="py-2.5 px-3 min-w-[180px]">Cơ sở</th>
+                    <th className="py-2.5 px-2.5 text-right w-28">Vi phạm / Lượt</th>
+                    <th className="py-2.5 px-2.5 text-right w-24">Tỷ lệ VP</th>
+                    <th className="py-2.5 px-2.5 text-right w-28">Nghiêm trọng</th>
+                    <th className="py-2.5 px-2.5 text-right w-28">GV vi phạm</th>
+                    <th className="py-2.5 px-3 text-center w-32">Mức độ</th>
+                    <th className="py-2.5 px-3 min-w-[200px]">Nhóm lỗi phổ biến</th>
+                    <th className="py-2.5 px-2.5 text-center w-28">Xử lý</th>
+                    <th className="py-2.5 px-3 text-center w-32">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-800">
+                  {pagedFacilities.map((f, idx) => (
+                    <tr key={f.facility} className="hover:bg-slate-50 transition-colors">
+                      <td className="py-2.5 px-3 text-center font-mono text-slate-400">
+                        {(safePage - 1) * pageSize + idx + 1}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900">{f.facility}</td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
+                        <strong className="text-rose-700">{f.violations}</strong>
+                        <span className="text-slate-400"> / {f.totalAudits}</span>
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums font-bold text-slate-800">
+                        {f.violationRate}%
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
+                        {f.severeCount > 0 ? (
+                          <strong className="text-rose-700">{f.severeCount} ca</strong>
+                        ) : (
+                          <span className="text-slate-400">0</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
+                        <strong>{f.violatingTeachersCount}</strong>
+                        <span className="text-slate-400"> / {f.totalTeachersCount}</span>
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        {renderSeverityLabel(f.severityLevel)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600">
+                        <div className="truncate max-w-[240px]" title={f.topCategoryText}>
+                          {f.topCategoryText || 'Khác'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-2.5 text-center font-mono tabular-nums text-[11px]">
+                        <span className="text-emerald-700 font-semibold">{f.handledCount} xong</span>
+                        {f.pendingCount > 0 && (
+                          <span className="text-rose-600 block">{f.pendingCount} chờ</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onFilterChange({
+                              facility: filters.facility === f.facility ? 'all' : f.facility,
+                            });
+                          }}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                            filters.facility === f.facility
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'text-[#1B5EA6] bg-sky-50 hover:bg-[#1B5EA6] hover:text-white border-sky-200'
+                          }`}
+                        >
+                          {filters.facility === f.facility ? 'Bỏ lọc cơ sở' : 'Lọc cơ sở'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {pagedFacilities.length === 0 && (
+                    <tr>
+                      <td colSpan={10} className="py-10 text-center text-slate-400">
+                        Tất cả cơ sở trong bộ lọc đều đạt chuẩn, không có vi phạm.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Facility Pagination */}
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span className="font-mono tabular-nums">
+                {activeListLength > 0
+                  ? `Hiển thị ${(safePage - 1) * pageSize + 1}–${Math.min(safePage * pageSize, activeListLength)} / ${activeListLength} cơ sở`
+                  : '0 kết quả'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Trước</span>
+                </button>
+                <span className="px-2 font-mono font-bold text-slate-700">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                >
+                  <span>Sau</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </section>
   );

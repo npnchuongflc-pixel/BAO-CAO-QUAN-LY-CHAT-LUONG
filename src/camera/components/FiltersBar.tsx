@@ -50,14 +50,16 @@ export const FiltersBar: React.FC<FiltersBarProps> = ({
     });
   };
 
+  const isCustomDateMode = filters.periodMonth === 'custom';
+
   return (
     <section className="bg-white rounded-2xl p-4 sm:p-5 border border-[#e2e8f2] shadow-[0_8px_30px_rgba(24,46,88,0.06)] mb-6 transition-all">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${isCustomDateMode ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-3.5`}>
         {/* Period Dropdown */}
         <div className="flex flex-col">
           <label className="text-[11px] font-bold uppercase tracking-wider text-[#7f8aa0] mb-1.5 flex items-center gap-1.5">
             <Calendar className="w-3 h-3 text-[#2f6bff]" />
-            Thời gian
+            Tháng / Thời gian
           </label>
           <select
             value={filters.periodMonth}
@@ -69,39 +71,43 @@ export const FiltersBar: React.FC<FiltersBarProps> = ({
                 {m.label}
               </option>
             ))}
-            <option value="custom">Khoảng ngày tùy chọn</option>
+            <option value="custom">Từ ngày – Đến ngày (Tùy chọn)</option>
           </select>
         </div>
 
-        {/* Date From */}
-        <div className="flex flex-col">
-          <label className="text-[11px] font-bold uppercase tracking-wider text-[#7f8aa0] mb-1.5">
-            Từ ngày
-          </label>
-          <input
-            type="date"
-            value={filters.dateFrom}
-            min={MIN_DATA_DATE}
-            max="2030-12-31"
-            onChange={(e) => handleDateChange('from', e.target.value)}
-            className="w-full h-10 px-3 bg-white border border-[#e2e8f2] rounded-lg text-sm text-[#14213d] font-medium outline-none focus:border-[#2f6bff] focus:ring-2 focus:ring-[#2f6bff]/10 transition-all"
-          />
-        </div>
+        {isCustomDateMode && (
+          <>
+            {/* Date From */}
+            <div className="flex flex-col">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[#7f8aa0] mb-1.5">
+                Từ ngày
+              </label>
+              <input
+                type="date"
+                value={filters.dateFrom}
+                min={MIN_DATA_DATE}
+                max="2030-12-31"
+                onChange={(e) => handleDateChange('from', e.target.value)}
+                className="w-full h-10 px-3 bg-white border border-[#e2e8f2] rounded-lg text-sm text-[#14213d] font-medium outline-none focus:border-[#2f6bff] focus:ring-2 focus:ring-[#2f6bff]/10 transition-all"
+              />
+            </div>
 
-        {/* Date To */}
-        <div className="flex flex-col">
-          <label className="text-[11px] font-bold uppercase tracking-wider text-[#7f8aa0] mb-1.5">
-            Đến ngày
-          </label>
-          <input
-            type="date"
-            value={filters.dateTo}
-            min={MIN_DATA_DATE}
-            max="2030-12-31"
-            onChange={(e) => handleDateChange('to', e.target.value)}
-            className="w-full h-10 px-3 bg-white border border-[#e2e8f2] rounded-lg text-sm text-[#14213d] font-medium outline-none focus:border-[#2f6bff] focus:ring-2 focus:ring-[#2f6bff]/10 transition-all"
-          />
-        </div>
+            {/* Date To */}
+            <div className="flex flex-col">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[#7f8aa0] mb-1.5">
+                Đến ngày
+              </label>
+              <input
+                type="date"
+                value={filters.dateTo}
+                min={MIN_DATA_DATE}
+                max="2030-12-31"
+                onChange={(e) => handleDateChange('to', e.target.value)}
+                className="w-full h-10 px-3 bg-white border border-[#e2e8f2] rounded-lg text-sm text-[#14213d] font-medium outline-none focus:border-[#2f6bff] focus:ring-2 focus:ring-[#2f6bff]/10 transition-all"
+              />
+            </div>
+          </>
+        )}
 
         {/* Site Filter */}
         <div className="flex flex-col">

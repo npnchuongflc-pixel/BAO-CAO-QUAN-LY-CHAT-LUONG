@@ -82,6 +82,11 @@ import { YesterdayHygieneReview } from './YesterdayHygieneReview';
 import { WeeklyWarningSheetModal } from './WeeklyWarningSheetModal';
 import { WeeklyTrackingPart3Panel } from './WeeklyTrackingPart3Panel';
 import {
+  AdminOffScheduleItem,
+  getFacilityDutyForWeekday,
+  loadAdminOffSchedule,
+} from './AdminOffScheduleModal';
+import {
   WeeklyTrackingSheetConfig,
   buildWeekCode,
   getLocalWeeklySheetConfig,
@@ -233,6 +238,9 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
   const [weeklySheetConfig, setWeeklySheetConfig] = useState<WeeklyTrackingSheetConfig>(() =>
     getLocalWeeklySheetConfig(),
   );
+  const [adminSchedule, setAdminSchedule] = useState<AdminOffScheduleItem[]>(() =>
+    loadAdminOffSchedule(),
+  );
   const [inspectionModalState, setInspectionModalState] = useState<{
     facilityName: string;
     dateIso: string;
@@ -242,6 +250,18 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
 
   useEffect(() => {
     void loadWeeklySheetConfig().then(cfg => setWeeklySheetConfig(cfg));
+  }, []);
+
+  useEffect(() => {
+    const syncAdminSchedule = () => {
+      setAdminSchedule(loadAdminOffSchedule());
+    };
+    window.addEventListener('admin-off-schedule-updated', syncAdminSchedule);
+    window.addEventListener('storage', syncAdminSchedule);
+    return () => {
+      window.removeEventListener('admin-off-schedule-updated', syncAdminSchedule);
+      window.removeEventListener('storage', syncAdminSchedule);
+    };
   }, []);
 
   useEffect(() => {
@@ -1452,6 +1472,8 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
         }
       }
 
+      const dutyInfo = getFacilityDutyForWeekday(fac, weekdayLabel, adminSchedule);
+
       return {
         iso: dIso,
         dayNum,
@@ -1461,6 +1483,8 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
         dailyTarget,
         isDayOff,
         scheduleNote,
+        dutyRole: dutyInfo.role,
+        dutyAdminName: dutyInfo.adminName,
         status,
         rawCount,
         photoCompletedItems,
@@ -1626,7 +1650,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
       rows,
       summaryCounts,
     };
-  }, [rawHygieneReports, filters.coSo, filters.thang, isDataReady, part2WeekFilter]);
+  }, [rawHygieneReports, filters.coSo, filters.thang, filters.tuNgay, filters.denNgay, isDataReady, part2WeekFilter, adminSchedule]);
 
   const handleDownloadPart2Report = async () => {
     const { rows, selectedWeek, monthNumStr, yearNum } = part2WarningTableData;
@@ -3412,6 +3436,18 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#1B5EA6]">
                   <span className="w-5 border-t-2 border-dashed border-[#1B5EA6] inline-block" />
                   Đường định mức ảnh
+                </span>
+                <span className="inline-flex items-center gap-1 font-medium text-[#1B5EA6]">
+                  <span className="px-1.5 py-0 rounded-xs bg-blue-50 border border-blue-200 text-[10px] font-bold text-[#1B5EA6] leading-tight">
+                    Admin
+                  </span>
+                  Admin làm
+                </span>
+                <span className="inline-flex items-center gap-1 font-medium text-purple-700">
+                  <span className="px-1.5 py-0 rounded-xs bg-purple-100 border border-purple-300 text-[10px] font-bold text-purple-700 leading-tight">
+                    CTV
+                  </span>
+                  CTV làm (Admin nghỉ)
                 </span>
               </div>
 

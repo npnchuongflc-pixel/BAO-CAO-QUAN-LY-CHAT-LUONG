@@ -1584,6 +1584,26 @@ function findTeamLeaderPublicTab(tabs: Array<{ name: string; gid: string }>) {
   );
 }
 
+app.get('/api/weekly-warning-sheet/script-status', async (_req, res) => {
+  try {
+    const scriptUrl =
+      weeklyWarningConfigState.appsScriptUrl ||
+      configuredNewSheetScriptUrl ||
+      DEFAULT_NEW_SHEET_APPS_SCRIPT_URL;
+    const preflight = await verifyWeeklyAppsScriptSchema(scriptUrl);
+    return res.json({
+      success: true,
+      weeklySupported: preflight.supported,
+      schemaVersion: preflight.schemaVersion,
+    });
+  } catch (err: any) {
+    return res.status(502).json({
+      success: false,
+      error: err?.message || 'Không thể kiểm tra Apps Script.',
+    });
+  }
+});
+
 // No-login check whether a week already has records inside sheet "Trưởng nhóm xử lý"
 app.get('/api/weekly-warning-sheet/check', async (req, res) => {
   try {

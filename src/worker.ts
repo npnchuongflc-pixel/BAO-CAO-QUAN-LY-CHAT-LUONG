@@ -824,7 +824,7 @@ export default {
       }
     }
 
-    // Read the shared image review ledger from the tab used by Google AI Studio.
+    // Read the shared image review ledger from the tab used by Google AI Studio + KV overlay.
     if (url.pathname === '/api/image-reviews' && request.method === 'GET') {
       const date = url.searchParams.get('date') || '';
       const returnAll = url.searchParams.get('all') === '1' || !date || date === 'all';
@@ -832,16 +832,32 @@ export default {
         return weeklyJson({ success: false, error: 'Ngày tra cứu không hợp lệ.' }, 400);
       }
       try {
-        const rows = await readWeeklyRows(WEEKLY_SHEET_ID, '0');
-        if (rows[0]?.[0]?.trim() !== 'Ngày' || rows[0]?.[10]?.trim() !== 'Link ảnh') {
-          throw new Error('Cấu trúc tab Kiểm duyệt vệ sinh đã thay đổi.');
+        const merged = new Map<string, any>();
+        try {
+          const rows = await readWeeklyRows(WEEKLY_SHEET_ID, '0');
+          if (rows[0]?.[0]?.trim() === 'Ngày' && rows[0]?.[10]?.trim() === 'Link ảnh') {
+            rows.slice(1).forEach((row, i) => {
+              if (!returnAll && normalizeDateToIso(String(row[0] || '')) !== date) return;
+              const record = imageReviewFromRow(row, i + 2);
+              if (record) merged.set(record.id, record);
+            });
+          }
+        } catch {
+          // Fall back cleanly to KV records if CSV export is temporarily unavailable
         }
-        const records = rows.slice(1).flatMap((row, i) => {
-          if (!returnAll && normalizeDateToIso(String(row[0] || '')) !== date) return [];
-          const record = imageReviewFromRow(row, i + 2);
-          return record ? [record] : [];
-        });
-        records.sort((a, b) => b.ngay.localeCompare(a.ngay) || a.coSo.localeCompare(b.coSo, 'vi'));
+
+        const kvPrefix = returnAll ? 'image-review:' : `image-review:${date}/`;
+        const kvRecords = await kvListByPrefix<any>(env, kvPrefix);
+        for (const rec of kvRecords) {
+          if (!rec?.id) continue;
+          const existing = merged.get(rec.id);
+          if (!existing || String(rec.updatedAt || '') >= String(existing.thoiGianKiemDuyet || '')) {
+            merged.set(rec.id, rec);
+          }
+        }
+
+        const records = Array.from(merged.values());
+        records.sort((a, b) => String(b.ngay || '').localeCompare(String(a.ngay || '')) || String(a.coSo || '').localeCompare(String(b.coSo || ''), 'vi'));
         return weeklyJson({ success: true, date: returnAll ? 'all' : date, records, count: records.length });
       } catch (error) {
         return weeklyJson({ success: false,
@@ -886,7 +902,7 @@ export default {
         });
 
         if (!body?.skipSheetSync) {
-          const scriptUrl = weeklyScriptUrl(body?.scriptUrl);
+          const scriptUrl = await resolveEffectiveScriptUrl(env, body?.scriptUrl);
           if (body.action === 'upsert') {
             const first = records[0];
             const { daDuyet, khongDat, ...savedRecord } = first;
@@ -933,6 +949,9 @@ export default {
         }
 
         const saved = records.map(({ daDuyet, khongDat, ...record }: any) => record);
+        await Promise.all(
+          saved.map((rec: any) => kvPutJson(env, `image-review:${rec.ngay}/${encodeURIComponent(rec.id)}`, rec)),
+        );
         return weeklyJson(body.action === 'upsert'
           ? { success: true, record: saved[0] } : { success: true, records: saved });
       } catch (error) {
@@ -944,14 +963,142 @@ export default {
     if (url.pathname === '/api/auto-sync-config' && request.method === 'POST') {
       try {
         const body: any = await request.json().catch(() => ({}));
-        const configured = Boolean(typeof body?.scriptUrl === 'string' && body.scriptUrl.trim());
+        const raw = typeof body?.scriptUrl === 'string' ? body.scriptUrl.trim() : '';
+        const cleanUrl = raw ? weeklyScriptUrl(raw) : '';
+        await kvPutJson(env, AUTO_SYNC_SCRIPT_KV_KEY, { scriptUrl: cleanUrl, updatedAt: new Date().toISOString() });
+        if (cleanUrl) {
+          const currentCfg = await loadWorkerWeeklyConfig(env);
+          await kvPutJson(env, WEEKLY_CONFIG_KV_KEY, {
+            ...currentCfg,
+            appsScriptUrl: cleanUrl,
+            updatedAt: new Date().toISOString(),
+          });
+        }
         return weeklyJson({
           success: true,
-          configured,
-          message: configured ? 'Đã lưu cấu hình tự động đồng bộ.' : 'Đã xóa cấu hình',
+          configured: Boolean(cleanUrl),
+          message: cleanUrl ? 'Đã lưu cấu hình tự động đồng bộ.' : 'Đã xóa cấu hình',
         });
       } catch (error) {
         return weeklyJson({ success: false, error: error instanceof Error ? error.message : 'Lỗi cấu hình' }, 400);
+      }
+    }
+
+    if (url.pathname === '/api/trigger-daily-sync' && request.method === 'POST') {
+      try {
+        const body: any = await request.json().catch(() => ({}));
+        const dates = getVietnamYesterdayDates();
+        const dateIso = String(body?.date || dates.iso).trim();
+        const scriptUrl = await resolveEffectiveScriptUrl(env, body?.scriptUrl);
+        const csvResp = await fetch(
+          `https://docs.google.com/spreadsheets/d/${FACILITY_SHEET_ID}/export?format=csv&gid=0`,
+          { signal: AbortSignal.timeout(15_000) },
+        );
+        if (!csvResp.ok) {
+          throw new Error(`Không thể tải dữ liệu Sheet gốc: HTTP ${csvResp.status}`);
+        }
+        const csvText = await csvResp.text();
+        const parsed = Papa.parse<Record<string, any>>(csvText, { header: true, skipEmptyLines: true });
+        const rows = parsed.data || [];
+        const getClean = (row: Record<string, any>, keys: string[]) => {
+          for (const k of keys) {
+            if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== '') return String(row[k]).trim();
+          }
+          for (const col of Object.keys(row)) {
+            const norm = col.trim().toLowerCase();
+            for (const k of keys) {
+              if (norm === k.trim().toLowerCase()) return String(row[col] || '').trim();
+            }
+          }
+          return '';
+        };
+        const parseScore100 = (raw: string): number | null => {
+          const s = String(raw || '').trim().replace(',', '.');
+          if (!s) return null;
+          const slashMatch = /^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/.exec(s);
+          if (slashMatch) {
+            const num = Number(slashMatch[1]);
+            const max = Number(slashMatch[2]);
+            if (!Number.isFinite(num) || !Number.isFinite(max) || max <= 0) return null;
+            return max <= 10 ? num * 10 : num;
+          }
+          const numMatch = /(\d+(?:\.\d+)?)/.exec(s);
+          if (!numMatch) return null;
+          const num = Number(numMatch[1]);
+          if (!Number.isFinite(num)) return null;
+          return num > 0 && num <= 10 ? num * 10 : num;
+        };
+
+        const matchedRecords: any[] = [];
+        let totalDateRows = 0;
+        for (const row of rows) {
+          const rawDate = getClean(row, ['Ngày', 'NGÀY', 'Date']);
+          const rowIso = normalizeDateToIso(rawDate);
+          if (rowIso !== dateIso && rawDate !== dates.dmy && rawDate !== dates.dmyNoLeading) continue;
+          totalDateRows += 1;
+
+          const diemSo = getClean(row, ['Điểm số', 'Điểm', 'ĐIỂM SỐ', 'Score']);
+          const linkAnh = getClean(row, ['Link ảnh', 'LINK ẢNH', 'Image']);
+          const hasValidImage = Boolean(linkAnh) && !linkAnh.includes('images.unsplash.com/photo-1581578731548-c64695cc6952');
+          const score100 = parseScore100(diemSo);
+          if (!hasValidImage || score100 === null || score100 >= 80) continue;
+
+          matchedRecords.push({
+            ngay: rawDate || dateIso,
+            gio: getClean(row, ['Giờ', 'GIỜ', 'Time']),
+            nguoiKiemTra: getClean(row, ['Người kiểm tra', 'NGƯỜI KIỂM TRA', 'Inspector']),
+            coSo: getClean(row, ['Cơ sở', 'CƠ SỞ', 'Facility']),
+            khuVuc: getClean(row, ['Khu vực', 'KHU VỰC', 'Area']),
+            trangThai: getClean(row, ['Trạng thái', 'TRẠNG THÁI', 'Status']) || 'Đạt',
+            diemSo,
+            chiTiet: getClean(row, ['Chi tiết', 'CHI TIẾT', 'Detail']),
+            phanHoi: getClean(row, ['Phản hồi', 'PHẢN HỒI', 'Response']),
+            feedbackNguoiDung: getClean(row, ['Feedback từ người dùng', 'FEEDBACK TỪ NGƯỜI DÙNG', 'Feedback']),
+            linkAnh,
+            daDuyet: getClean(row, ['Đã duyệt', 'ĐÃ DUYỆT', 'Approved', 'Đã Duyệt', 'Đạt']),
+            khongDat: getClean(row, ['Lỗi AI', 'LỖI AI', 'Không đạt', 'KHÔNG ĐẠT', 'Rejected', 'Không Đạt']),
+          });
+        }
+
+        if (totalDateRows === 0) {
+          return weeklyJson({ success: false, error: `Không tìm thấy bản ghi vệ sinh nào trong ngày ${dateIso} từ Sheet gốc.` }, 400);
+        }
+
+        const upstream = await fetch(scriptUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'sync_full_day_hygiene_reviews',
+            date: dateIso,
+            count: matchedRecords.length,
+            records: matchedRecords,
+            onlyLowScore: true,
+            allowEmptyReplace: true,
+            timestamp: new Date().toISOString(),
+          }),
+          signal: AbortSignal.timeout(25_000),
+        });
+        const syncJson: any = await upstream.json().catch(() => null);
+        if (!upstream.ok || !(syncJson?.success || syncJson?.status === 'ok')) {
+          return weeklyJson({ success: false, error: syncJson?.error || `Google Apps Script HTTP ${upstream.status}` }, 502);
+        }
+
+        const successMsg = matchedRecords.length > 0
+          ? `Đã tự động đổ ${matchedRecords.length} ảnh điểm thấp (<80đ) ngày ${dateIso} sang Sheet Mới thành công!`
+          : `Ngày ${dateIso} không có ảnh điểm thấp (<80đ); đã đồng bộ gọn Sheet Mới.`;
+        const prevMeta = (await kvGetJson<any>(env, AUTO_SYNC_META_KV_KEY)) || { recentLogs: [] };
+        const recentLogs = [
+          { id: `log-${Date.now()}`, date: dateIso, timestamp: new Date().toISOString(), count: matchedRecords.length, status: 'success', message: successMsg },
+          ...(Array.isArray(prevMeta.recentLogs) ? prevMeta.recentLogs : []),
+        ].slice(0, 10);
+        await kvPutJson(env, AUTO_SYNC_META_KV_KEY, { lastAutoSyncDate: dateIso, recentLogs });
+
+        return weeklyJson({ success: true, message: successMsg, count: matchedRecords.length });
+      } catch (error) {
+        return weeklyJson({
+          success: false,
+          error: error instanceof Error ? error.message : 'Lỗi kích hoạt tự động đổ dữ liệu',
+        }, 502);
       }
     }
 
@@ -963,7 +1110,7 @@ export default {
         if (!date) {
           return weeklyJson({ success: false, error: 'Thiếu thông tin ngày hoặc danh sách bản ghi.' }, 400);
         }
-        const scriptUrl = weeklyScriptUrl(body?.scriptUrl);
+        const scriptUrl = await resolveEffectiveScriptUrl(env, body?.scriptUrl);
         const upstream = await fetch(scriptUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1006,7 +1153,7 @@ export default {
         if (!date) {
           return weeklyJson({ success: false, error: 'Thiếu thông tin ngày hoặc danh sách cảnh báo.' }, 400);
         }
-        const scriptUrl = weeklyScriptUrl(body?.scriptUrl);
+        const scriptUrl = await resolveEffectiveScriptUrl(env, body?.scriptUrl);
         const upstream = await fetch(scriptUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1227,23 +1374,135 @@ export default {
       }
     }
 
-    // Warning Audits API
+    // Warning Audits API (KV-backed persistence + CSV export for Google Sheets IMPORTDATA)
     if (url.pathname === '/api/warning-audits') {
       if (request.method === 'GET') {
-        const date = url.searchParams.get('date') || '';
-        return new Response(JSON.stringify({ success: true, date, records: [], count: 0 }), {
-          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
-        });
+        const date = url.searchParams.get('date')?.trim() || '';
+        const format = url.searchParams.get('format')?.trim() || '';
+        try {
+          const prefix = date ? `warning-audit:${date}/` : 'warning-audit:';
+          const records = await kvListByPrefix<any>(env, prefix);
+          records.sort(
+            (a, b) =>
+              String(b.ngay || '').localeCompare(String(a.ngay || '')) ||
+              String(a.coSo || '').localeCompare(String(b.coSo || ''), 'vi'),
+          );
+
+          if (format === 'csv') {
+            const escapeCsv = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+            const headers = [
+              'Ngày', 'Cơ sở', 'Số lượt cảnh báo', 'Lý do cảnh báo', 'Đã nhắc nhở',
+              'Lỗi app', 'Trạng thái nhận định', 'Thời gian phát hiện', 'Thời gian xử lý',
+              'Người xử lý', 'Email thực hiện', 'Cập nhật trên hệ thống',
+            ];
+            const rows = records.map((r) => [
+              r.ngay, r.coSo, r.soLuotCanhBao, r.lyDoCanhBao,
+              r.daNhacNho ? 'Có' : 'Không', r.loiApp ? 'Có' : 'Không',
+              r.trangThai, r.thoiGianPhatHien, r.thoiGianTich,
+              r.nguoiXuLy, r.emailThucHien, r.updatedAt,
+            ]);
+            const csvContent = '\uFEFF' + [headers, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\r\n');
+            return new Response(csvContent, {
+              headers: {
+                'Content-Type': 'text/csv; charset=utf-8',
+                'Content-Disposition': 'inline; filename="nhat-ky-canh-bao.csv"',
+                'Access-Control-Allow-Origin': '*',
+                'Cache-Control': 'no-store',
+              },
+            });
+          }
+
+          if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            return weeklyJson({ success: false, error: 'Ngày tra cứu không hợp lệ.' }, 400);
+          }
+          return weeklyJson({ success: true, date, records, count: records.length });
+        } catch (error) {
+          return weeklyJson({
+            success: false,
+            error: error instanceof Error ? error.message : 'Không thể đọc dữ liệu cảnh báo.',
+          }, 502);
+        }
       }
-      return new Response(JSON.stringify({ success: true }), {
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
-      });
+
+      if (request.method === 'POST') {
+        try {
+          const payload: any = await request.json().catch(() => ({}));
+          const action = payload?.action;
+
+          if (action === 'upsert') {
+            const rec = payload.record;
+            if (!rec?.coSo || !rec?.ngay || !/^\d{4}-\d{2}-\d{2}$/.test(rec.ngay)) {
+              return weeklyJson({ success: false, error: 'Dữ liệu ghi nhận không hợp lệ.' }, 400);
+            }
+            const facility = String(rec.coSo).trim().slice(0, 160);
+            const storageKey = `warning-audit:${rec.ngay}/${encodeURIComponent(facility.normalize('NFC'))}`;
+            const prev = await kvGetJson(env, storageKey);
+            const saved = buildWarningRecord({ ...rec, coSo: facility }, prev, rec.loaiTrangThai);
+            await kvPutJson(env, storageKey, saved);
+            return weeklyJson({ success: true, record: saved });
+          }
+
+          if (action === 'sync_list') {
+            const date = String(payload.date || '');
+            const inputRecords: any[] = Array.isArray(payload.records) ? payload.records.slice(0, 50) : [];
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+              return weeklyJson({ success: false, error: 'Ngày không hợp lệ.' }, 400);
+            }
+            const savedList: any[] = [];
+            for (const item of inputRecords) {
+              if (!item?.coSo) continue;
+              const facility = String(item.coSo).trim().slice(0, 160);
+              const storageKey = `warning-audit:${date}/${encodeURIComponent(facility.normalize('NFC'))}`;
+              const prev = await kvGetJson<any>(env, storageKey);
+              const preservedStatus = prev?.loaiTrangThai || 'chua_xu_ly';
+              const saved = buildWarningRecord({ ...item, coSo: facility, ngay: date }, prev, preservedStatus);
+              await kvPutJson(env, storageKey, saved);
+              savedList.push(saved);
+            }
+            return weeklyJson({ success: true, date, records: savedList, count: savedList.length });
+          }
+
+          if (action === 'reset_date' || action === 'clear_date') {
+            const date = String(payload.date || '');
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+              return weeklyJson({ success: false, error: 'Ngày không hợp lệ.' }, 400);
+            }
+            const existing = await kvListByPrefix<any>(env, `warning-audit:${date}/`);
+            const resetList: any[] = [];
+            for (const val of existing) {
+              const reset = buildWarningRecord(val, val, 'chua_xu_ly');
+              const storageKey = `warning-audit:${date}/${encodeURIComponent(String(val.coSo || '').normalize('NFC'))}`;
+              await kvPutJson(env, storageKey, reset);
+              resetList.push(reset);
+            }
+            return weeklyJson({ success: true, date, cleared: resetList.length, records: resetList });
+          }
+
+          return weeklyJson({ success: false, error: 'Thao tác không hợp lệ.' }, 400);
+        } catch (error) {
+          return weeklyJson({
+            success: false,
+            error: error instanceof Error ? error.message : 'Lỗi máy chủ',
+          }, 500);
+        }
+      }
+      return weeklyJson({ success: false }, 405);
     }
 
     // Auto Sync Status API
     if (url.pathname === '/api/auto-sync-status') {
-      return new Response(JSON.stringify({ success: true, enabled: true, lastSyncDate: null }), {
-        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+      const dates = getVietnamYesterdayDates();
+      const effectiveUrl = await resolveEffectiveScriptUrl(env).catch(() => '');
+      const meta = (await kvGetJson<any>(env, AUTO_SYNC_META_KV_KEY)) || {};
+      return weeklyJson({
+        success: true,
+        enabled: Boolean(effectiveUrl),
+        configuredUrl: effectiveUrl ? effectiveUrl.slice(0, 35) + '...' : '',
+        hasFullUrl: Boolean(effectiveUrl),
+        targetYesterdayDate: dates.iso,
+        lastAutoSyncDate: meta.lastAutoSyncDate || '',
+        recentLogs: Array.isArray(meta.recentLogs) ? meta.recentLogs.slice(0, 10) : [],
+        scheduleInfo: 'Tự động kiểm tra và đổ dữ liệu lúc 01:00 AM mỗi ngày (Giờ Việt Nam)',
       });
     }
 
@@ -1256,15 +1515,34 @@ export default {
       }
       try {
         const body: any = await request.json();
-        const promptText = String(body?.question || body?.prompt || 'Phân tích tổng quan dữ liệu chất lượng giảng dạy:').trim();
-        const contextStr = JSON.stringify(body?.summaryData || {});
+        const metricsData = body?.metricsData ?? body?.summaryData ?? {};
+        const mode = body?.mode;
+        const question = typeof body?.question === 'string' ? body.question.trim() : '';
+        const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+
+        let systemInstruction = `Bạn là Trưởng ban Giám sát & Quản lý Chất lượng Giáo dục hàng đầu tại Hệ thống Đào tạo Cờ Vua & Mỹ Thuật Sài Gòn.
+Nhiệm vụ của bạn là phân tích các chỉ số đánh giá chất lượng giảng dạy từ camera / dự giờ, tỷ lệ tuân thủ 6 tiêu chí (Đồng phục/Tác phong, 15 phút đầu giờ, Quản lý lớp học, Giao ca, Thiết bị điện tử, Kết ca), phân tích cơ cấu lỗi vi phạm theo cơ sở, môn học và bậc giáo viên.
+Đưa ra nhận xét sâu sắc, phát hiện các điểm nghẽn nghiêm trọng, nguyên nhân gốc rễ (Root Cause) và khuyến nghị các giải pháp hành động PDCA (Plan - Do - Check - Act) thiết thực, chi tiết bằng tiếng Việt chuẩn mực, chuyên nghiệp.
+Trình bày rõ ràng với số liệu minh chứng, định dạng Markdown đẹp mắt, phân mục rành mạch.`;
+
+        if (mode === 'customer_feedback') {
+          systemInstruction = `Bạn là Chuyên gia Quản lý Trải nghiệm Khách hàng & Chất lượng Dịch vụ (CSAT/NPS) tại Hệ thống Đào tạo Cờ Vua & Mỹ Thuật.
+Nhiệm vụ của bạn là phân tích dữ liệu phản hồi, đánh giá sao của phụ huynh học sinh qua kênh Zalo, phân tích điểm mạnh và điểm cần cải thiện của từng cơ sở và bộ môn, đề xuất các giải pháp nâng cao sự hài lòng của phụ huynh.`;
+        }
+
+        const userMessage = question
+          ? `Dựa trên dữ liệu giám sát sau đây:\n${JSON.stringify(metricsData, null, 2)}\n\nHãy trả lời câu hỏi của Quản lý Chất lượng:\n"${question}"`
+          : `Dựa trên dữ liệu tổng hợp sau đây:\n${JSON.stringify(metricsData, null, 2)}\n\n${prompt || 'Hãy phân tích tổng quan chất lượng giảng dạy, chỉ ra 3 điểm sáng, 3 điểm vi phạm phổ biến cần khắc phục ngay, và kế hoạch đào tạo/hành động khắc phục trong 14 ngày tới.'}`;
+
         const geminiResp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: `${promptText}\n\nDữ liệu: ${contextStr}` }] }],
+              systemInstruction: { parts: [{ text: systemInstruction }] },
+              contents: [{ parts: [{ text: userMessage }] }],
+              generationConfig: { temperature: 0.6 },
             }),
             signal: AbortSignal.timeout(25_000),
           },
@@ -1274,13 +1552,33 @@ export default {
         if (!geminiResp.ok || !analysis) {
           throw new Error(geminiJson?.error?.message || 'Không nhận được phản hồi từ Gemini API.');
         }
-        return weeklyJson({ success: true, analysis });
+        return weeklyJson({ success: true, analysis, timestamp: new Date().toISOString() });
       } catch (error) {
         return weeklyJson({
           success: false,
           error: error instanceof Error ? error.message : 'Lỗi gọi Gemini API.',
         }, 502);
       }
+    }
+
+    // Classroom Report bundled sheets proxy (serve static JSON if present instead of SPA HTML)
+    if (url.pathname === '/api/all-sheets' && request.method === 'GET') {
+      const assetReq = new Request(new URL('/data/all_sheets.json', url.origin), {
+        method: 'GET',
+        headers: request.headers,
+      });
+      const assetResp = await env.ASSETS.fetch(assetReq);
+      const ct = assetResp.headers.get('content-type') || '';
+      if (assetResp.ok && ct.includes('application/json')) {
+        return new Response(assetResp.body, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+      return weeklyJson({ error: 'File not found' }, 404);
     }
 
     // Classroom Report Live Sheet CSV Proxy (Cloudflare Edge Worker)
