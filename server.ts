@@ -1282,6 +1282,11 @@ interface WeeklyWarningSheetServerConfig {
   spreadsheetId: string;
   spreadsheetUrl: string;
   spreadsheetTitle: string;
+  adminSheetName?: string;
+  ctvSpreadsheetId?: string;
+  ctvSpreadsheetUrl?: string;
+  ctvSheetName?: string;
+  ctvAppsScriptUrl?: string;
   appsScriptUrl: string;
   teamLeadersByFacility: Record<string, string>;
   weekSyncHistory: Record<string, { syncedAt: string; sheetId?: number; sheetTitle?: string }>;
@@ -1354,10 +1359,33 @@ let weeklyWarningConfigState: WeeklyWarningSheetServerConfig = {
   spreadsheetId: sanitizeSpreadsheetId(process.env.WEEKLY_WARNING_SHEET_ID || DEFAULT_WEEKLY_WARNING_SPREADSHEET_ID),
   spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${sanitizeSpreadsheetId(process.env.WEEKLY_WARNING_SHEET_ID || DEFAULT_WEEKLY_WARNING_SPREADSHEET_ID)}/edit`,
   spreadsheetTitle: 'THEO DÕI XỬ LÝ CẢNH BÁO VỆ SINH',
+  adminSheetName: 'Xử lý vi phạm Checkout (Admin)',
+  ctvSpreadsheetId: '',
+  ctvSpreadsheetUrl: '',
+  ctvSheetName: 'Xử lý vi phạm Checkout (CTV)',
+  ctvAppsScriptUrl: '',
   appsScriptUrl: isValidAppsScriptExecUrl(configuredNewSheetScriptUrl) ? configuredNewSheetScriptUrl : DEFAULT_NEW_SHEET_APPS_SCRIPT_URL,
   teamLeadersByFacility: {},
   weekSyncHistory: {},
   updatedAt: '',
+};
+
+const normalizeServerAdminSheetName = (raw: unknown): string => {
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  const lower = clean.toLowerCase();
+  if (!clean || lower === 'kd xử lý vi phạm checkout' || lower === 'trưởng nhóm xử lý') {
+    return 'Xử lý vi phạm Checkout (Admin)';
+  }
+  return clean.slice(0, 120);
+};
+
+const normalizeServerCtvSheetName = (raw: unknown): string => {
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  const lower = clean.toLowerCase();
+  if (!clean || lower === 'ctv xử lý vi phạm checkout') {
+    return 'Xử lý vi phạm Checkout (CTV)';
+  }
+  return clean.slice(0, 120);
 };
 
 try {
@@ -1366,11 +1394,20 @@ try {
     const parsedCfg = JSON.parse(rawCfg);
     if (parsedCfg && typeof parsedCfg === 'object') {
       const sid = sanitizeSpreadsheetId(parsedCfg.spreadsheetId);
+      const rawCtvId = typeof parsedCfg.ctvSpreadsheetId === 'string' ? parsedCfg.ctvSpreadsheetId.trim() : '';
+      const validCtvId = /^[a-zA-Z0-9_-]{10,120}$/.test(rawCtvId) ? rawCtvId : '';
       weeklyWarningConfigState = {
         ...weeklyWarningConfigState,
         ...parsedCfg,
         spreadsheetId: sid,
         spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${sid}/edit`,
+        adminSheetName: normalizeServerAdminSheetName(parsedCfg.adminSheetName),
+        ctvSpreadsheetId: validCtvId,
+        ctvSpreadsheetUrl: validCtvId ? `https://docs.google.com/spreadsheets/d/${validCtvId}/edit` : '',
+        ctvSheetName: normalizeServerCtvSheetName(parsedCfg.ctvSheetName),
+        ctvAppsScriptUrl: isValidAppsScriptExecUrl(parsedCfg.ctvAppsScriptUrl)
+          ? parsedCfg.ctvAppsScriptUrl.trim()
+          : '',
         appsScriptUrl: isValidAppsScriptExecUrl(parsedCfg.appsScriptUrl)
           ? parsedCfg.appsScriptUrl.trim()
           : weeklyWarningConfigState.appsScriptUrl,
@@ -1526,6 +1563,40 @@ app.post('/api/weekly-warning-config', (req, res) => {
       nextConfig.appsScriptUrl = trimmedScript;
       configuredNewSheetScriptUrl = trimmedScript;
     }
+    if (typeof body.adminSheetName === 'string') {
+      nextConfig.adminSheetName = normalizeServerAdminSheetName(body.adminSheetName);
+    }
+    if (typeof body.ctvSheetName === 'string') {
+      nextConfig.ctvSheetName = normalizeServerCtvSheetName(body.ctvSheetName);
+    }
+    if (typeof body.ctvSpreadsheetId === 'string') {
+      const cleanCtvId = body.ctvSpreadsheetId.trim();
+      if (!cleanCtvId) {
+        nextConfig.ctvSpreadsheetId = '';
+        nextConfig.ctvSpreadsheetUrl = '';
+      } else if (!/^[a-zA-Z0-9_-]{10,120}$/.test(cleanCtvId)) {
+        return res.status(400).json({ success: false, error: 'Spreadsheet ID cho CTV không hợp lệ.' });
+      } else {
+        nextConfig.ctvSpreadsheetId = cleanCtvId;
+        nextConfig.ctvSpreadsheetUrl = `https://docs.google.com/spreadsheets/d/${cleanCtvId}/edit`;
+      }
+    }
+    if (typeof body.ctvSpreadsheetUrl === 'string' && body.ctvSpreadsheetUrl.startsWith('https://docs.google.com/spreadsheets/')) {
+      nextConfig.ctvSpreadsheetUrl = body.ctvSpreadsheetUrl.slice(0, 500);
+    }
+    if (typeof body.ctvAppsScriptUrl === 'string') {
+      const trimmedCtvScript = body.ctvAppsScriptUrl.trim();
+      if (!trimmedCtvScript) {
+        nextConfig.ctvAppsScriptUrl = '';
+      } else if (!isValidAppsScriptExecUrl(trimmedCtvScript)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Đường dẫn Web App Apps Script cho CTV phải có dạng https://script.google.com/macros/s/.../exec',
+        });
+      } else {
+        nextConfig.ctvAppsScriptUrl = trimmedCtvScript;
+      }
+    }
     if (body.teamLeadersByFacility && typeof body.teamLeadersByFacility === 'object') {
       const cleanMap: Record<string, string> = {};
       Object.entries(body.teamLeadersByFacility).slice(0, 50).forEach(([k, v]) => {
@@ -1549,7 +1620,8 @@ app.post('/api/weekly-warning-config', (req, res) => {
   }
 });
 
-const TEAM_LEADER_PROCESSING_SHEET_NAME = 'KD xử lý vi phạm CheckOut';
+const TEAM_LEADER_PROCESSING_SHEET_NAME = 'Xử lý vi phạm Checkout (Admin)';
+const CTV_PROCESSING_SHEET_NAME = 'Xử lý vi phạm Checkout (CTV)';
 const REQUIRED_WEEKLY_SCHEMA_VERSION = 8;
 
 async function verifyWeeklyAppsScriptSchema(scriptUrl: string): Promise<{
@@ -1576,10 +1648,29 @@ async function verifyWeeklyAppsScriptSchema(scriptUrl: string): Promise<{
   }
 }
 
-function findTeamLeaderPublicTab(tabs: Array<{ name: string; gid: string }>) {
+function isAdminDefaultSheetName(name: string): boolean {
+  const lower = (name || '').trim().toLowerCase();
+  return (
+    !lower ||
+    lower === 'kd xử lý vi phạm checkout' ||
+    lower === 'trưởng nhóm xử lý'
+  );
+}
+
+function findTeamLeaderPublicTab(
+  tabs: Array<{ name: string; gid: string }>,
+  preferredTitle?: string,
+) {
+  const cleanPref = (preferredTitle || '').trim();
+  const prefLower = cleanPref.toLowerCase();
+  if (cleanPref && !isAdminDefaultSheetName(cleanPref)) {
+    return tabs.find(t => t.name.trim().toLowerCase() === prefLower);
+  }
   const targetLower = TEAM_LEADER_PROCESSING_SHEET_NAME.trim().toLowerCase();
   return (
+    (cleanPref ? tabs.find(t => t.name.trim().toLowerCase() === prefLower) : undefined) ||
     tabs.find(t => t.name.trim().toLowerCase() === targetLower) ||
+    tabs.find(t => t.name.trim().toLowerCase() === 'kd xử lý vi phạm checkout') ||
     tabs.find(t => t.name.trim().toLowerCase() === 'trưởng nhóm xử lý')
   );
 }
@@ -1604,16 +1695,28 @@ app.get('/api/weekly-warning-sheet/script-status', async (_req, res) => {
   }
 });
 
-// No-login check whether a week already has records inside sheet "Trưởng nhóm xử lý"
+// No-login check whether a week already has records inside target Admin or CTV sheet
 app.get('/api/weekly-warning-sheet/check', async (req, res) => {
   try {
     const startIso = String(req.query.startIso || '').trim();
     const endIso = String(req.query.endIso || '').trim();
     const weekNumber = String(req.query.weekNumber || '').trim();
+    const role = String(req.query.role || '').trim().toUpperCase() === 'CTV' ? 'CTV' : 'Admin';
+    const requestedSheetTitle = String(req.query.sheetTitle || '').trim();
+    const expectedTabTitle =
+      requestedSheetTitle ||
+      (role === 'CTV'
+        ? (weeklyWarningConfigState.ctvSheetName || CTV_PROCESSING_SHEET_NAME)
+        : (weeklyWarningConfigState.adminSheetName || TEAM_LEADER_PROCESSING_SHEET_NAME));
     if (!/^\d{4}-\d{2}-\d{2}$/.test(startIso) || !/^\d{4}-\d{2}-\d{2}$/.test(endIso)) {
       return res.status(400).json({ success: false, error: 'Ngày bắt đầu / kết thúc tuần không hợp lệ.' });
     }
-    const spreadsheetId = sanitizeSpreadsheetId(req.query.spreadsheetId || weeklyWarningConfigState.spreadsheetId);
+    const rawSuppliedId = String(req.query.spreadsheetId || '').trim();
+    const spreadsheetId = rawSuppliedId
+      ? sanitizeSpreadsheetId(rawSuppliedId)
+      : role === 'CTV' && weeklyWarningConfigState.ctvSpreadsheetId
+      ? sanitizeSpreadsheetId(weeklyWarningConfigState.ctvSpreadsheetId)
+      : sanitizeSpreadsheetId(weeklyWarningConfigState.spreadsheetId);
     const weekCode = buildServerWeekCode(startIso, endIso);
     const legacyPrefix = `${weekCode}__`;
     const newPrefix = buildServerWeekPrefixNew(weekNumber, startIso);
@@ -1623,10 +1726,12 @@ app.get('/api/weekly-warning-sheet/check', async (req, res) => {
     const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
 
     const tabs = await fetchPublicSpreadsheetTabs(spreadsheetId);
-    const teamLeaderTab = findTeamLeaderPublicTab(tabs);
+    const teamLeaderTab = findTeamLeaderPublicTab(tabs, expectedTabTitle);
     const matchedTab =
       teamLeaderTab ||
-      tabs.find(t => t.name.trim() === legacyTitle || t.name.includes(weekCode));
+      (isAdminDefaultSheetName(expectedTabTitle)
+        ? tabs.find(t => t.name.trim() === legacyTitle || t.name.includes(weekCode))
+        : undefined);
 
     if (!matchedTab) {
       return res.json({
@@ -1637,7 +1742,7 @@ app.get('/api/weekly-warning-sheet/check', async (req, res) => {
           spreadsheetUrl,
           weekExists: false,
           weekCode,
-          sheetTitle: TEAM_LEADER_PROCESSING_SHEET_NAME,
+          sheetTitle: expectedTabTitle,
           existingRowCount: 0,
           tabUrl: spreadsheetUrl,
         },
@@ -1683,25 +1788,36 @@ app.get('/api/weekly-warning-sheet/check', async (req, res) => {
   }
 });
 
-// No-login read all weekly records from "Trưởng nhóm xử lý" (plus any legacy weekly tabs)
+// No-login read all weekly records from Admin & CTV tabs (plus optional separate CTV spreadsheet)
 app.get('/api/weekly-warning-sheet/records', async (req, res) => {
   try {
-    const spreadsheetId = sanitizeSpreadsheetId(req.query.spreadsheetId || weeklyWarningConfigState.spreadsheetId);
-    const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
-    const tabs = await fetchPublicSpreadsheetTabs(spreadsheetId);
+    const primarySpreadsheetId = sanitizeSpreadsheetId(
+      req.query.spreadsheetId || weeklyWarningConfigState.spreadsheetId,
+    );
+    const rawCtvId = String(
+      req.query.ctvSpreadsheetId || weeklyWarningConfigState.ctvSpreadsheetId || '',
+    ).trim();
+    const spreadsheetIdsToRead = [primarySpreadsheetId];
+    if (/^[a-zA-Z0-9_-]{10,120}$/.test(rawCtvId) && rawCtvId !== primarySpreadsheetId) {
+      spreadsheetIdsToRead.push(rawCtvId);
+    }
+    const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${primarySpreadsheetId}/edit`;
+    const ignored = new Set([
+      'kiểm duyệt vệ sinh',
+      'nhắc nhở',
+      'tổng hợp hồ sơ',
+      'sheet1',
+      'xử lý phản hồi của phụ huynh',
+    ]);
 
-    const ignored = new Set(['kiểm duyệt vệ sinh', 'nhắc nhở', 'tổng hợp hồ sơ', 'sheet1']);
-    const candidateTabs = tabs.filter(t => !ignored.has(t.name.trim().toLowerCase()));
-
-    const tabRowsResults = await Promise.all(
-      candidateTabs.map(async tab => {
-        try {
-          const rows = await fetchPublicSheetCsvRows(spreadsheetId, tab.gid);
-          return { tab, rows };
-        } catch {
-          return { tab, rows: [] as string[][] };
-        }
-      }),
+    const requestedAdminName = String(
+      req.query.adminSheetName || weeklyWarningConfigState.adminSheetName || TEAM_LEADER_PROCESSING_SHEET_NAME,
+    ).trim();
+    const requestedCtvName = String(
+      req.query.ctvSheetName || weeklyWarningConfigState.ctvSheetName || CTV_PROCESSING_SHEET_NAME,
+    ).trim();
+    const preferredLowerSet = new Set(
+      [requestedAdminName.toLowerCase(), requestedCtvName.toLowerCase()].filter(Boolean),
     );
 
     const rawRecords: Array<{
@@ -1712,36 +1828,61 @@ app.get('/api/weekly-warning-sheet/records', async (req, res) => {
       sheetTitle: string;
     }> = [];
 
-    tabRowsResults.forEach(({ tab, rows }) => {
-      if (!rows.length) return;
-      const header0 = String(rows[0]?.[0] || '').trim();
-      const firstRowLooksLikeRecord = /^Tuần\s*\d+_|^W_\d{4}-/.test(header0);
-      if (header0 !== 'Mã hồ sơ' && !firstRowLooksLikeRecord) return;
-      const startIdx = header0 === 'Mã hồ sơ' ? 1 : 0;
-      const sheetIdNum = parseInt(tab.gid, 10) || 0;
-      for (let i = startIdx; i < rows.length; i++) {
-        const r = rows[i];
-        const col0 = String(r?.[0] || '').trim();
-        const colFac =
-          String(r?.[5] || '').trim() ||
-          String(r?.[4] || '').trim() ||
-          String(r?.[2] || '').trim();
-        if (col0 && colFac) {
-          rawRecords.push({
-            row: r,
-            rowNumber: i + 1,
-            spreadsheetId,
-            sheetId: sheetIdNum,
-            sheetTitle: tab.name,
-          });
-        }
+    for (const sid of spreadsheetIdsToRead) {
+      let tabs: Array<{ name: string; gid: string }> = [];
+      try {
+        tabs = await fetchPublicSpreadsheetTabs(sid);
+      } catch (tabErr) {
+        if (sid === primarySpreadsheetId) throw tabErr;
+        continue;
       }
-    });
+      const preferredTabs = tabs.filter(t => preferredLowerSet.has(t.name.trim().toLowerCase()));
+      const candidateTabs =
+        preferredTabs.length > 0
+          ? preferredTabs
+          : tabs.filter(t => !ignored.has(t.name.trim().toLowerCase()));
+      const tabRowsResults = await Promise.all(
+        candidateTabs.map(async tab => {
+          try {
+            const rows = await fetchPublicSheetCsvRows(sid, tab.gid);
+            return { tab, rows };
+          } catch {
+            return { tab, rows: [] as string[][] };
+          }
+        }),
+      );
+
+      tabRowsResults.forEach(({ tab, rows }) => {
+        if (!rows.length) return;
+        const header0 = String(rows[0]?.[0] || '').trim();
+        const firstRowLooksLikeRecord = /^Tuần\s*\d+_|^W_\d{4}-/.test(header0);
+        if (header0 !== 'Mã hồ sơ' && !firstRowLooksLikeRecord) return;
+        const startIdx = header0 === 'Mã hồ sơ' ? 1 : 0;
+        const sheetIdNum = parseInt(tab.gid, 10) || 0;
+        for (let i = startIdx; i < rows.length; i++) {
+          const r = rows[i];
+          const col0 = String(r?.[0] || '').trim();
+          const colFac =
+            String(r?.[5] || '').trim() ||
+            String(r?.[4] || '').trim() ||
+            String(r?.[2] || '').trim();
+          if (col0 && colFac) {
+            rawRecords.push({
+              row: r,
+              rowNumber: i + 1,
+              spreadsheetId: sid,
+              sheetId: sheetIdNum,
+              sheetTitle: tab.name,
+            });
+          }
+        }
+      });
+    }
 
     res.json({
       success: true,
       spreadsheetFound: true,
-      spreadsheetId,
+      spreadsheetId: primarySpreadsheetId,
       spreadsheetUrl,
       rawRecords,
     });
@@ -1753,17 +1894,31 @@ app.get('/api/weekly-warning-sheet/records', async (req, res) => {
   }
 });
 
-// No-login create / update a week report inside "Trưởng nhóm xử lý" via Apps Script Web App + CSV readback verification
+// No-login create / update a week report inside Admin or CTV sheet via Apps Script Web App + CSV readback verification
 app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
   try {
     const body = req.body || {};
-    const spreadsheetId = sanitizeSpreadsheetId(body.spreadsheetId || weeklyWarningConfigState.spreadsheetId);
+    const role = body.role === 'CTV' ? 'CTV' : 'Admin';
+    const targetSheetName =
+      (typeof body.targetSheetName === 'string' && body.targetSheetName.trim()) ||
+      (typeof body.sheetTitle === 'string' && body.sheetTitle.trim()) ||
+      (role === 'CTV'
+        ? (weeklyWarningConfigState.ctvSheetName || CTV_PROCESSING_SHEET_NAME)
+        : (weeklyWarningConfigState.adminSheetName || TEAM_LEADER_PROCESSING_SHEET_NAME));
+    const spreadsheetId = sanitizeSpreadsheetId(
+      body.spreadsheetId ||
+        (role === 'CTV' && weeklyWarningConfigState.ctvSpreadsheetId
+          ? weeklyWarningConfigState.ctvSpreadsheetId
+          : weeklyWarningConfigState.spreadsheetId),
+    );
     const selectedWeek = body.selectedWeek;
     const sourceRows = Array.isArray(body.sourceRows) ? body.sourceRows : [];
     const mode = body.mode === 'update' ? 'update' : 'create';
     const scriptUrlCandidate =
       (typeof body.scriptUrl === 'string' && body.scriptUrl.trim()) ||
-      weeklyWarningConfigState.appsScriptUrl ||
+      (role === 'CTV' && weeklyWarningConfigState.ctvAppsScriptUrl
+        ? weeklyWarningConfigState.ctvAppsScriptUrl
+        : weeklyWarningConfigState.appsScriptUrl) ||
       configuredNewSheetScriptUrl ||
       DEFAULT_NEW_SHEET_APPS_SCRIPT_URL;
 
@@ -1783,8 +1938,15 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
     const weekPrefixNew =
       (typeof body.weekPrefix === 'string' && body.weekPrefix.trim()) ||
       buildServerWeekPrefixNew(selectedWeek.weekNumber, selectedWeek.startIso);
-    const expectedDateRange = buildServerDateRange(selectedWeek.startIso, selectedWeek.endIso);
-    const expectedMonth = buildServerMonthLabel(selectedWeek.startIso);
+    const expectedDateRange =
+      (typeof body.weekDateRange === 'string' && body.weekDateRange.trim()) ||
+      buildServerDateRange(selectedWeek.startIso, selectedWeek.endIso);
+    const expectedMonth =
+      (typeof body.monthLabel === 'string' && body.monthLabel.trim()) ||
+      buildServerMonthLabel(selectedWeek.startIso);
+    const weekOnlyLabel =
+      (typeof body.weekOnlyLabel === 'string' && body.weekOnlyLabel.trim()) ||
+      `Tuần ${selectedWeek.weekNumber || ''}`.trim();
 
     const preflight = await verifyWeeklyAppsScriptSchema(scriptUrlCandidate);
     if (!preflight.supported) {
@@ -1794,22 +1956,42 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
         spreadsheetId,
         spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
         message:
-          'Apps Script gắn trên Google Sheet cần được cập nhật lên phiên bản mới (v8) để tự động điền "Thời gian cập nhật" (cột N) ngay khi tích trực tiếp ô "Trưởng nhóm đã duyệt" (cột K) trên Google Sheet. Vui lòng bấm "1. Sao chép mã Apps Script mới", dán vào Code.gs rồi chọn Triển khai > Quản lý các mục đã triển khai > Chỉnh sửa > Phiên bản mới > Triển khai.',
+          'Apps Script gắn trên Google Sheet cần được cập nhật lên phiên bản mới (v9) để hỗ trợ tách riêng sheet Admin & sheet CTV và tự động điền "Thời gian cập nhật" (cột N). Vui lòng bấm "1. Sao chép mã Apps Script mới", dán vào Code.gs rồi triển khai Phiên bản mới.',
       });
     }
 
-    // Note: intentionally pass `sourceRows` (NOT `records`) so older Apps Script deployments return
-    // `{ success: true, message: "Không có bản ghi" }` without touching "Kiểm duyệt vệ sinh".
+    const isAdminTarget = isAdminDefaultSheetName(targetSheetName);
+    if (!isAdminTarget && preflight.schemaVersion < 9) {
+      let ctvTabAlreadyExists = false;
+      try {
+        const tabs = await fetchPublicSpreadsheetTabs(spreadsheetId);
+        ctvTabAlreadyExists = Boolean(findTeamLeaderPublicTab(tabs, targetSheetName));
+      } catch {}
+      if (!ctvTabAlreadyExists) {
+        return res.json({
+          success: false,
+          needsScriptUpdate: true,
+          spreadsheetId,
+          spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+          message: `Apps Script hiện tại trên Google Sheet (v${preflight.schemaVersion}) chưa hỗ trợ tự tạo sheet CTV riêng ("${targetSheetName}"). Vui lòng sao chép mã Apps Script v9 mới vào Code.gs và triển khai Phiên bản mới (hoặc tạo sẵn tab "${targetSheetName}" trong Google Sheet).`,
+        });
+      }
+    }
+
     const appsResp = await fetch(scriptUrlCandidate.trim(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'sync_weekly_warning_report',
         spreadsheetId,
-        targetSheetName: TEAM_LEADER_PROCESSING_SHEET_NAME,
-        sheetTitle: TEAM_LEADER_PROCESSING_SHEET_NAME,
+        targetSheetName,
+        sheetTitle: targetSheetName,
+        role,
         weekCode,
         weekPrefix: weekPrefixNew,
+        weekDateRange: expectedDateRange,
+        monthLabel: expectedMonth,
+        weekOnlyLabel,
         startIso: selectedWeek.startIso,
         endIso: selectedWeek.endIso,
         mode,
@@ -1826,19 +2008,27 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
       appsJson = null;
     }
 
+    const returnedTitle = String(appsJson?.sheetTitle || '').trim();
+    const wrongTargetTabReturned =
+      !isAdminTarget &&
+      returnedTitle !== '' &&
+      returnedTitle.toLowerCase() !== targetSheetName.trim().toLowerCase();
+
     if (
       !appsResp.ok ||
       !appsJson ||
       appsJson.weeklySupported !== true ||
-      Number(appsJson.schemaVersion || 0) < REQUIRED_WEEKLY_SCHEMA_VERSION
+      Number(appsJson.schemaVersion || 0) < REQUIRED_WEEKLY_SCHEMA_VERSION ||
+      wrongTargetTabReturned
     ) {
       return res.json({
         success: false,
         needsScriptUpdate: true,
         spreadsheetId,
         spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-        message:
-          'Apps Script gắn trên Google Sheet chưa phải phiên bản v8 mới nhất (tự điền Thời gian cập nhật khi tích duyệt trên Sheet). Vui lòng sao chép mã Apps Script mới, lưu vào Code.gs và triển khai Phiên bản mới (New version) trong Google Sheet.',
+        message: wrongTargetTabReturned
+          ? `Apps Script đã ghi nhầm về tab "${returnedTitle}" thay vì "${targetSheetName}". Vui lòng cập nhật mã Apps Script v9 mới nhất vào Code.gs và triển khai Phiên bản mới.`
+          : 'Apps Script gắn trên Google Sheet chưa phải phiên bản mới nhất. Vui lòng sao chép mã Apps Script mới, lưu vào Code.gs và triển khai Phiên bản mới (New version) trong Google Sheet.',
       });
     }
 
@@ -1846,20 +2036,21 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
       return res.json({
         success: false,
         alreadyExists: true,
+        role,
         spreadsheetId,
         spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
         sheetId: Number(appsJson.sheetId || 0),
-        sheetTitle: appsJson.sheetTitle || TEAM_LEADER_PROCESSING_SHEET_NAME,
+        sheetTitle: appsJson.sheetTitle || targetSheetName,
         existingRowCount: Number(appsJson.existingRowCount || 0),
         tabUrl: appsJson.tabUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${appsJson.sheetId}`,
-        message: appsJson.message || `Tuần này đã tồn tại trong sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}".`,
+        message: appsJson.message || `Tuần này đã tồn tại trong sheet "${targetSheetName}".`,
       });
     }
 
     if (!appsJson.success) {
       return res.status(502).json({
         success: false,
-        message: appsJson.error || appsJson.message || `Google Apps Script báo lỗi khi ghi vào sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}".`,
+        message: appsJson.error || appsJson.message || `Google Apps Script báo lỗi khi ghi vào sheet "${targetSheetName}".`,
       });
     }
 
@@ -1898,23 +2089,40 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
     if (sourceRows.length > 0 && totalRowsVerified < sourceRows.length) {
       return res.status(502).json({
         success: false,
-        message: `Đọc kiểm tra lại sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}" chỉ thấy ${totalRowsVerified}/${sourceRows.length} hồ sơ của tuần này. Vui lòng thử lại.`,
+        message: `Đọc kiểm tra lại sheet "${targetSheetName}" chỉ thấy ${totalRowsVerified}/${sourceRows.length} hồ sơ của tuần này. Vui lòng thử lại.`,
       });
     }
 
     const syncedAt = String(appsJson.syncedAt || '');
     const sheetIdNum = Number(appsJson.sheetId || 0);
-    const finalTitle = String(appsJson.sheetTitle || TEAM_LEADER_PROCESSING_SHEET_NAME);
+    const finalTitle = String(appsJson.sheetTitle || targetSheetName);
     const tabUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${sheetIdNum}`;
+    const historyKey = `${weekCode}__${role === 'CTV' ? 'CTV' : 'ADMIN'}`;
 
     persistWeeklyWarningConfig({
       ...weeklyWarningConfigState,
-      spreadsheetId,
-      spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-      appsScriptUrl: scriptUrlCandidate.trim(),
+      ...(role === 'Admin'
+        ? {
+            spreadsheetId,
+            spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+            appsScriptUrl: scriptUrlCandidate.trim(),
+            adminSheetName: targetSheetName,
+          }
+        : {
+            ctvSheetName: targetSheetName,
+          }),
       weekSyncHistory: {
         ...weeklyWarningConfigState.weekSyncHistory,
-        [weekCode]: {
+        ...(role === 'Admin'
+          ? {
+              [weekCode]: {
+                syncedAt,
+                sheetId: sheetIdNum,
+                sheetTitle: finalTitle,
+              },
+            }
+          : {}),
+        [historyKey]: {
           syncedAt,
           sheetId: sheetIdNum,
           sheetTitle: finalTitle,
@@ -1925,6 +2133,7 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
 
     return res.json({
       success: true,
+      role,
       mode,
       spreadsheetId,
       spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
@@ -1939,8 +2148,8 @@ app.post('/api/weekly-warning-sheet/sync', async (req, res) => {
       totalRowsVerified,
       message:
         mode === 'create'
-          ? `Đã ghi thành công ${Number(appsJson.addedCount || sourceRows.length)} cơ sở vào sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}" (đã kiểm tra đọc lại ${totalRowsVerified} dòng).`
-          : `Đã cập nhật sheet "${TEAM_LEADER_PROCESSING_SHEET_NAME}" lúc ${syncedAt}: ${Number(appsJson.updatedCount || 0)} dòng cập nhật, ${Number(appsJson.addedCount || 0)} thêm mới, ${Number(appsJson.resolvedCount || 0)} không còn cảnh báo.`,
+          ? `Đã ghi thành công ${Number(appsJson.addedCount || sourceRows.length)} cơ sở vào sheet "${finalTitle}" (đã kiểm tra đọc lại ${totalRowsVerified} dòng).`
+          : `Đã cập nhật sheet "${finalTitle}" lúc ${syncedAt}: ${Number(appsJson.updatedCount || 0)} dòng cập nhật, ${Number(appsJson.addedCount || 0)} thêm mới, ${Number(appsJson.resolvedCount || 0)} không còn cảnh báo.`,
     });
   } catch (err: any) {
     res.status(500).json({
@@ -2447,6 +2656,389 @@ app.post('/api/parent-feedback-sheet/sync', async (req, res) => {
         (mode === 'create'
           ? `Đã ghi thành công ${Number(appsJson.addedCount || sourceRows.length)} phản hồi vào tab "${targetSheetName}" (đã kiểm tra đọc lại ${totalRowsVerified} dòng).`
           : `Đã cập nhật tab "${targetSheetName}" lúc ${syncedAt}: ${Number(appsJson.updatedCount || 0)} dòng cập nhật, ${Number(appsJson.addedCount || 0)} thêm mới.`),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      message: err?.message || 'Lỗi kết nối đồng bộ Google Sheet.',
+    });
+  }
+});
+
+// =========================================================================
+// TEACHER CAMERA VIOLATIONS STANDALONE GOOGLE SHEET SYNC (GV CỜ & GV VẼ)
+// Dedicated config file so it NEVER overwrites Hygiene / Parent Feedback
+// =========================================================================
+const TV_CHESS_SHEET_NAME = 'Xử lý vi phạm GV cờ';
+const TV_DRAW_SHEET_NAME = 'Xử lý vi phạm GV vẽ';
+const REQUIRED_TEACHER_VIOLATION_SCHEMA_VERSION = 2;
+const TEACHER_VIOLATION_CONFIG_FILE = path.resolve(WEEKLY_CONFIG_DIR, 'teacher-violation-sheet-config.json');
+
+interface TeacherViolationServerConfig {
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  appsScriptUrl: string;
+  updatedAt: string;
+}
+
+let teacherViolationConfigState: TeacherViolationServerConfig = {
+  spreadsheetId: DEFAULT_WEEKLY_WARNING_SPREADSHEET_ID,
+  spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${DEFAULT_WEEKLY_WARNING_SPREADSHEET_ID}/edit`,
+  appsScriptUrl: '',
+  updatedAt: '',
+};
+
+try {
+  if (fs.existsSync(TEACHER_VIOLATION_CONFIG_FILE)) {
+    const rawTvCfg = JSON.parse(fs.readFileSync(TEACHER_VIOLATION_CONFIG_FILE, 'utf-8'));
+    if (rawTvCfg && typeof rawTvCfg === 'object') {
+      const sid = sanitizeSpreadsheetId(rawTvCfg.spreadsheetId);
+      const normUrl = normalizeAppsScriptWebAppUrl(rawTvCfg.appsScriptUrl);
+      teacherViolationConfigState = {
+        spreadsheetId: sid,
+        spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${sid}/edit`,
+        appsScriptUrl: normUrl.url || '',
+        updatedAt: String(rawTvCfg.updatedAt || ''),
+      };
+    }
+  }
+} catch {}
+
+function persistTeacherViolationConfig(next: TeacherViolationServerConfig) {
+  teacherViolationConfigState = next;
+  try {
+    if (!fs.existsSync(WEEKLY_CONFIG_DIR)) {
+      fs.mkdirSync(WEEKLY_CONFIG_DIR, { recursive: true });
+    }
+    fs.writeFileSync(TEACHER_VIOLATION_CONFIG_FILE, JSON.stringify(next, null, 2), 'utf-8');
+  } catch {}
+}
+
+function rowBelongsToTeacherViolationPeriodServer(
+  rowCode: string,
+  rowPeriodLabel: string,
+  rowDateStr: string,
+  periodCode: string,
+  periodLabel: string,
+): boolean {
+  const pCode = (periodCode || 'TV_ALL').trim();
+  if (pCode === 'TV_ALL') return true;
+  const calcWeek = (d: number) => (d <= 8 ? 1 : d <= 15 ? 2 : d <= 22 ? 3 : 4);
+
+  const code = (rowCode || '').trim();
+  const rPer = (rowPeriodLabel || '').trim();
+  const rDate = (rowDateStr || '').trim();
+
+  const mMW = /^TV_(\d{4})-(\d{2})_W([1-4])$/.exec(pCode);
+  if (mMW) {
+    const [, yyyy, mm, w] = mMW;
+    if (code.toLowerCase().startsWith(`Tuần ${w}_${mm}/${yyyy}_`.toLowerCase())) return true;
+    const anyW = /^Tuần\s*([1-4])_(\d{2})\/(\d{4})_/i.exec(code);
+    if (anyW) return anyW[1] === w && anyW[2] === mm && anyW[3] === yyyy;
+    const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+    if (dm) {
+      return dm[2].padStart(2, '0') === mm && dm[3] === yyyy && String(calcWeek(Number(dm[1]))) === w;
+    }
+    return periodLabel !== '' && rPer === periodLabel;
+  }
+
+  const mAW = /^TV_ALL_W([1-4])$/.exec(pCode);
+  if (mAW) {
+    const w = mAW[1];
+    const mW = /^Tuần\s*([1-4])_/i.exec(code);
+    if (mW) return mW[1] === w;
+    const mPer = /^Tuần\s*([1-4])\b/i.exec(rPer);
+    if (mPer) return mPer[1] === w;
+    const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+    if (dm) return String(calcWeek(Number(dm[1]))) === w;
+    return periodLabel !== '' && rPer === periodLabel;
+  }
+
+  const mM = /^TV_(\d{4})-(\d{2})$/.exec(pCode);
+  if (mM) {
+    const [, yyyy, mm] = mM;
+    if (code.startsWith(`${pCode}__`)) return true;
+    if (new RegExp(`^Tuần\\s*\\d+_${mm}/${yyyy}_`, 'i').test(code)) return true;
+    const dm = rDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+    if (dm && dm[2].padStart(2, '0') === mm && dm[3] === yyyy) return true;
+    if (rPer && rPer.includes(`Tháng ${mm}/${yyyy}`)) return true;
+    return periodLabel !== '' && rPer === periodLabel;
+  }
+
+  return code.startsWith(`${pCode}__`) || (periodLabel !== '' && rPer === periodLabel);
+}
+
+app.get('/api/teacher-violation-sheet/config', (_req, res) => {
+  res.json({ success: true, config: teacherViolationConfigState });
+});
+
+app.post('/api/teacher-violation-sheet/config', (req, res) => {
+  try {
+    const body = req.body || {};
+    const sid = sanitizeSpreadsheetId(body.spreadsheetId || teacherViolationConfigState.spreadsheetId);
+    let nextScriptUrl = teacherViolationConfigState.appsScriptUrl;
+    if (typeof body.appsScriptUrl === 'string') {
+      const trimmed = body.appsScriptUrl.trim();
+      if (!trimmed) {
+        nextScriptUrl = '';
+      } else {
+        const norm = normalizeAppsScriptWebAppUrl(trimmed);
+        if (!norm.url) {
+          return res.status(400).json({ success: false, error: norm.reason || 'URL Web App Apps Script không hợp lệ.' });
+        }
+        nextScriptUrl = norm.url;
+      }
+    }
+    const nextCfg: TeacherViolationServerConfig = {
+      spreadsheetId: sid,
+      spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${sid}/edit`,
+      appsScriptUrl: nextScriptUrl,
+      updatedAt: new Date().toISOString(),
+    };
+    persistTeacherViolationConfig(nextCfg);
+    return res.json({ success: true, config: nextCfg });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Không thể lưu cấu hình.' });
+  }
+});
+
+app.get('/api/teacher-violation-sheet/check', async (req, res) => {
+  try {
+    const spreadsheetId = sanitizeSpreadsheetId(req.query.spreadsheetId || teacherViolationConfigState.spreadsheetId);
+    const periodCode = String(req.query.periodCode || 'TV_ALL').trim() || 'TV_ALL';
+    const periodLabel = String(req.query.periodLabel || '').trim();
+    const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+
+    const tabs = await fetchPublicSpreadsheetTabs(spreadsheetId);
+    const inspectTab = async (expectedName: string) => {
+      const matchedTab = tabs.find(
+        (t) => t.name.trim().toLowerCase() === expectedName.trim().toLowerCase(),
+      );
+      if (!matchedTab) {
+        return {
+          sheetTitle: expectedName,
+          existingRowCount: 0,
+          tabUrl: spreadsheetUrl,
+        };
+      }
+      const rows = await fetchPublicSheetCsvRows(spreadsheetId, matchedTab.gid);
+      const header2 = String(rows[0]?.[2] || '').trim();
+      const isAggregatedV2 = header2 === 'Giáo viên';
+      const start = String(rows[0]?.[0] || '').trim() === 'Mã hồ sơ' ? 1 : 0;
+      const existingRowCount = rows.slice(start).filter((r) => {
+        const code = String(r?.[0] || '').trim();
+        const rPeriod = String(r?.[1] || '').trim();
+        const rDate = isAggregatedV2 ? '' : String(r?.[2] || '').trim();
+        const teacher = String(r?.[isAggregatedV2 ? 2 : 3] || '').trim();
+        if (!code && !teacher) return false;
+        return rowBelongsToTeacherViolationPeriodServer(code, rPeriod, rDate, periodCode, periodLabel);
+      }).length;
+      return {
+        sheetId: parseInt(matchedTab.gid, 10) || 0,
+        sheetTitle: matchedTab.name,
+        existingRowCount,
+        tabUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit#gid=${matchedTab.gid}`,
+      };
+    };
+
+    const [chessTab, drawTab] = await Promise.all([
+      inspectTab(TV_CHESS_SHEET_NAME),
+      inspectTab(TV_DRAW_SHEET_NAME),
+    ]);
+    const existingRowCount = chessTab.existingRowCount + drawTab.existingRowCount;
+
+    return res.json({
+      success: true,
+      result: {
+        spreadsheetFound: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        periodExists: existingRowCount > 0,
+        periodCode,
+        chessTab,
+        drawTab,
+        existingRowCount,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'Không thể kiểm tra tab GV Cờ / GV Vẽ trên Google Sheet.',
+    });
+  }
+});
+
+app.post('/api/teacher-violation-sheet/sync', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const spreadsheetId = sanitizeSpreadsheetId(body.spreadsheetId || teacherViolationConfigState.spreadsheetId);
+    const spreadsheetUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+    const chessSheetName = (typeof body.chessSheetName === 'string' && body.chessSheetName.trim()) || TV_CHESS_SHEET_NAME;
+    const drawSheetName = (typeof body.drawSheetName === 'string' && body.drawSheetName.trim()) || TV_DRAW_SHEET_NAME;
+    const periodCode = String(body.periodCode || 'TV_ALL').trim() || 'TV_ALL';
+    const periodLabel = String(body.periodLabel || '').trim();
+    const mode = body.mode === 'update' ? 'update' : 'create';
+    const chessRows = Array.isArray(body.chessRows) ? body.chessRows : [];
+    const drawRows = Array.isArray(body.drawRows) ? body.drawRows : [];
+
+    if (chessRows.length + drawRows.length === 0) {
+      return res.status(400).json({
+        success: false,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: 'Không có lượt vi phạm nào trong kỳ được chọn để đồng bộ.',
+      });
+    }
+
+    const rawScriptUrl =
+      (typeof body.scriptUrl === 'string' && body.scriptUrl.trim()) ||
+      teacherViolationConfigState.appsScriptUrl ||
+      '';
+
+    if (!rawScriptUrl) {
+      return res.json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message:
+          'Chưa gắn link Apps Script riêng cho mục đồng bộ Vi phạm Giáo viên. Vui lòng tạo 1 dự án mới tại script.new, dán đoạn mã riêng bên dưới rồi dán link /exec vào ô cấu hình.',
+      });
+    }
+
+    const normalizedUrl = normalizeAppsScriptWebAppUrl(rawScriptUrl);
+    if (!normalizedUrl.url) {
+      return res.status(400).json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: normalizedUrl.reason || 'URL Web App Google Apps Script không hợp lệ.',
+      });
+    }
+    const scriptUrlCandidate = normalizedUrl.url;
+
+    const appsResp = await fetch(scriptUrlCandidate, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'sync_teacher_violations',
+        spreadsheetId,
+        chessSheetName,
+        drawSheetName,
+        periodCode,
+        periodLabel,
+        mode,
+        chessRows,
+        drawRows,
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+
+    const respText = await appsResp.text().catch(() => '');
+    let appsJson: any = null;
+    try {
+      appsJson = JSON.parse(respText);
+    } catch {
+      appsJson = null;
+    }
+
+    if (!appsJson) {
+      const lowerBody = respText.toLowerCase();
+      const isPermissionOrLoginHtml =
+        appsResp.status === 401 ||
+        appsResp.status === 403 ||
+        lowerBody.includes('accounts.google.com') ||
+        lowerBody.includes('servicelogin') ||
+        lowerBody.includes('sign in');
+      return res.json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: isPermissionOrLoginHtml
+          ? 'Link Apps Script (/exec) vừa dán đang bị Google chặn quyền truy cập vì chưa chọn "Bất kỳ ai". Hãy vào Triển khai > Quản lý các mục đã triển khai > Chỉnh sửa > Ai có quyền truy cập: chọn "Bất kỳ ai" > Triển khai.'
+          : `Apps Script trả về phản hồi không hợp lệ (HTTP ${appsResp.status}).`,
+      });
+    }
+
+    if (appsJson.teacherViolationSupported !== true) {
+      if (appsJson.status === 'error' || appsJson.success === false) {
+        return res.status(502).json({
+          success: false,
+          spreadsheetId,
+          spreadsheetUrl,
+          message: `Apps Script báo lỗi: ${appsJson.error || appsJson.message || 'Lỗi không xác định'}`,
+        });
+      }
+      const rawPreview = JSON.stringify(appsJson).slice(0, 180);
+      return res.json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: `Link Apps Script vừa dán không phải script riêng của Vi phạm Giáo viên (phản hồi nhận được: ${rawPreview}). Hãy mở https://script.new tạo dự án mới riêng cho GV Cờ & GV Vẽ rồi dán mã mới bên dưới.`,
+      });
+    }
+
+    if (Number(appsJson.schemaVersion || 0) < REQUIRED_TEACHER_VIOLATION_SCHEMA_VERSION) {
+      return res.json({
+        success: false,
+        needsScriptUpdate: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: 'Apps Script cần cập nhật lên bản V2 (gom tổng hợp theo từng giáo viên/tuần, đếm tổng lượt vi phạm và gom link minh chứng cách nhau bởi dấu ";"). Vui lòng sao chép lại mã mới bên dưới, dán đè vào dự án Apps Script hiện tại rồi chọn Triển khai > Quản lý các mục đã triển khai > Chỉnh sửa > "Phiên bản mới".',
+      });
+    }
+
+    if (appsJson.alreadyExists) {
+      return res.json({
+        success: false,
+        alreadyExists: true,
+        spreadsheetId,
+        spreadsheetUrl,
+        chessTab: appsJson.chessTab,
+        drawTab: appsJson.drawTab,
+        existingChessCount: Number(appsJson.existingChessCount || 0),
+        existingDrawCount: Number(appsJson.existingDrawCount || 0),
+        existingRowCount: Number(appsJson.existingRowCount || 0),
+        message: appsJson.message || 'Dữ liệu vi phạm giáo viên kỳ này đã tồn tại trên Google Sheet.',
+      });
+    }
+
+    if (!appsJson.success) {
+      return res.status(502).json({
+        success: false,
+        spreadsheetId,
+        spreadsheetUrl,
+        message: appsJson.error || appsJson.message || 'Google Apps Script báo lỗi khi đồng bộ.',
+      });
+    }
+
+    if (scriptUrlCandidate !== teacherViolationConfigState.appsScriptUrl || spreadsheetId !== teacherViolationConfigState.spreadsheetId) {
+      persistTeacherViolationConfig({
+        spreadsheetId,
+        spreadsheetUrl,
+        appsScriptUrl: scriptUrlCandidate,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    return res.json({
+      success: true,
+      mode,
+      spreadsheetId,
+      spreadsheetUrl,
+      periodCode,
+      syncedAt: String(appsJson.syncedAt || ''),
+      chessTab: appsJson.chessTab,
+      drawTab: appsJson.drawTab,
+      updatedCount: Number(appsJson.updatedCount || 0),
+      addedCount: Number(appsJson.addedCount || 0),
+      totalRowsVerified: Number(appsJson.totalRowsVerified || 0),
+      editTriggerActive: typeof appsJson.editTriggerActive === 'boolean' ? appsJson.editTriggerActive : undefined,
+      editTriggerError: appsJson.editTriggerError ? String(appsJson.editTriggerError) : undefined,
+      message: appsJson.message || 'Đã đồng bộ thành công vi phạm GV Cờ và GV Vẽ.',
     });
   } catch (err: any) {
     return res.status(500).json({

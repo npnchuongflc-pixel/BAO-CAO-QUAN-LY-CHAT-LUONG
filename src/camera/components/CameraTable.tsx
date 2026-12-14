@@ -1,17 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { CameraAggregate, PriorityLevel } from '../types/camera';
-import { formatNumberVN } from '../data/cameraDataService';
+import { CameraAggregate } from '../types/camera';
 import {
-  ListFilter,
   CheckCircle,
   AlertCircle,
   ChevronRight,
   ArrowUpDown,
   Search,
-  Eye,
   Camera,
-  ExternalLink,
-  MapPin
+  MapPin,
 } from 'lucide-react';
 
 interface CameraTableProps {
@@ -23,13 +19,13 @@ interface CameraTableProps {
 export const CameraTable: React.FC<CameraTableProps> = ({
   cameras,
   onSelectCamera,
-  onViewLocation
+  onViewLocation,
 }) => {
   const [priorityFilter, setPriorityFilter] = useState<'all' | 'P1' | 'P2' | 'noEvidence'>('all');
   const [tableSearch, setTableSearch] = useState('');
   const [sortField, setSortField] = useState<'count' | 'priority' | 'camera' | 'site'>('priority');
   const [sortAsc, setSortAsc] = useState(false);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const [pageSize] = useState<number>(20);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
   const filteredCameras = useMemo(() => {
@@ -55,7 +51,6 @@ export const CameraTable: React.FC<CameraTableProps> = ({
       if (sortField === 'count') {
         diff = a.count - b.count;
       } else if (sortField === 'priority') {
-        // P1 first
         const pA = a.priority === 'P1' ? 2 : 1;
         const pB = b.priority === 'P1' ? 2 : 1;
         diff = pA - pB;
@@ -71,7 +66,6 @@ export const CameraTable: React.FC<CameraTableProps> = ({
 
   const maxRecurrence = Math.max(...cameras.map((c) => c.count), 1);
 
-  // Pagination
   const totalItems = sortedCameras.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const pageItems = sortedCameras.slice((currentPage - 1) * pageSize, currentPage * pageSize);
@@ -86,75 +80,87 @@ export const CameraTable: React.FC<CameraTableProps> = ({
   };
 
   return (
-    <article className="bg-white border border-[#e2e8f2] rounded-2xl shadow-[0_8px_30px_rgba(24,46,88,0.06)] overflow-hidden mb-8 transition-all">
-      {/* Table Header toolbar */}
-      <header className="p-4 sm:p-5 pb-4 border-b border-[#edf0f6] flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <article className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden">
+      {/* Header Toolbar */}
+      <header className="px-4 py-3.5 bg-slate-50/70 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-base font-bold text-[#14213d] flex items-center gap-2 m-0">
-              <Camera className="w-4 h-4 text-[#2f6bff]" />
-              Danh sách camera cần theo dõi & xử lý
-            </h2>
-            <span className="text-xs font-bold text-[#2459d8] bg-[#edf3ff] px-2.5 py-0.5 rounded-full border border-[#dbe7ff]">
-              {cameras.length} camera
+          <div className="flex items-center gap-2 flex-wrap">
+            <Camera className="w-4 h-4 text-[#1B5EA6]" />
+            <h4 className="text-xs sm:text-sm font-bold text-[#1A3A5C] m-0">
+              Danh sách camera cần theo dõi &amp; xử lý
+            </h4>
+            <span className="text-xs font-mono font-semibold text-[#1B5EA6] bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md tabular-nums">
+              {cameras.length.toLocaleString('vi-VN')} camera
             </span>
           </div>
-          <p className="text-xs text-[#6b7890] mt-1 m-0">
+          <p className="text-[11px] text-slate-500 mt-0.5 m-0">
             Ưu tiên theo số lần bất ổn và mức độ nghiêm trọng
           </p>
         </div>
 
-        {/* Filters and search */}
+        {/* Filter tabs & search */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Quick tab filters */}
-          <div className="inline-flex p-1 bg-[#f1f4f9] rounded-lg text-xs font-medium">
+          <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/80 text-xs font-medium gap-0.5">
             <button
-              onClick={() => { setPriorityFilter('all'); setCurrentPage(1); }}
-              className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+              type="button"
+              onClick={() => {
+                setPriorityFilter('all');
+                setCurrentPage(1);
+              }}
+              className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 priorityFilter === 'all'
-                  ? 'bg-white text-[#14213d] font-bold shadow-xs'
-                  : 'text-[#62718c] hover:text-[#14213d]'
+                  ? 'bg-white text-[#1B5EA6] font-bold shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Tất cả
             </button>
             <button
-              onClick={() => { setPriorityFilter('P1'); setCurrentPage(1); }}
-              className={`px-3 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
+              type="button"
+              onClick={() => {
+                setPriorityFilter('P1');
+                setCurrentPage(1);
+              }}
+              className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 priorityFilter === 'P1'
-                  ? 'bg-red-50 text-red-700 font-bold shadow-xs'
-                  : 'text-[#62718c] hover:text-red-700'
+                  ? 'bg-white text-rose-700 font-bold shadow-2xs'
+                  : 'text-slate-600 hover:text-rose-700'
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />
               P1 (Khẩn)
             </button>
             <button
-              onClick={() => { setPriorityFilter('P2'); setCurrentPage(1); }}
-              className={`px-3 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
+              type="button"
+              onClick={() => {
+                setPriorityFilter('P2');
+                setCurrentPage(1);
+              }}
+              className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 priorityFilter === 'P2'
-                  ? 'bg-amber-50 text-amber-800 font-bold shadow-xs'
-                  : 'text-[#62718c] hover:text-amber-800'
+                  ? 'bg-white text-amber-800 font-bold shadow-2xs'
+                  : 'text-slate-600 hover:text-amber-800'
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />
               P2 (Theo dõi)
             </button>
             <button
-              onClick={() => { setPriorityFilter('noEvidence'); setCurrentPage(1); }}
-              className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+              type="button"
+              onClick={() => {
+                setPriorityFilter('noEvidence');
+                setCurrentPage(1);
+              }}
+              className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 priorityFilter === 'noEvidence'
-                  ? 'bg-white text-rose-600 font-bold shadow-xs'
-                  : 'text-[#62718c] hover:text-rose-600'
+                  ? 'bg-white text-rose-700 font-bold shadow-2xs'
+                  : 'text-slate-600 hover:text-rose-700'
               }`}
             >
               Thiếu minh chứng
             </button>
           </div>
 
-          {/* Search within table */}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#8a96aa] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Lọc camera, cơ sở..."
@@ -163,52 +169,52 @@ export const CameraTable: React.FC<CameraTableProps> = ({
                 setTableSearch(e.target.value);
                 setCurrentPage(1);
               }}
-              className="h-8 pl-8 pr-2.5 text-xs bg-[#f8fafc] border border-[#e2e8f2] rounded-lg outline-none focus:border-[#2f6bff] focus:bg-white transition-all w-[150px] sm:w-[190px]"
+              className="h-8 pl-8 pr-2.5 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-[#1B5EA6] transition-all w-[160px] sm:w-[200px]"
             />
           </div>
         </div>
       </header>
 
-      {/* Main Table Content */}
+      {/* Main Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs border-collapse">
           <thead>
-            <tr className="bg-[#f8fafc] text-[#5e6d87] border-b border-[#e9eef5] select-none font-semibold uppercase tracking-wider text-[11px]">
+            <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 select-none font-bold uppercase tracking-wider text-[11px]">
               <th
                 onClick={() => toggleSort('priority')}
-                className="py-3 px-4 cursor-pointer hover:text-[#14213d] transition-colors"
+                className="py-3 px-4 cursor-pointer hover:text-[#1A3A5C] transition-colors"
               >
                 <div className="flex items-center gap-1.5">
                   <span>Mức ưu tiên</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#94a3b8]" />
+                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </div>
               </th>
               <th
                 onClick={() => toggleSort('site')}
-                className="py-3 px-4 cursor-pointer hover:text-[#14213d] transition-colors"
+                className="py-3 px-4 cursor-pointer hover:text-[#1A3A5C] transition-colors"
               >
                 <div className="flex items-center gap-1.5">
                   <span>Cơ sở</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#94a3b8]" />
+                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </div>
               </th>
               <th
                 onClick={() => toggleSort('camera')}
-                className="py-3 px-4 cursor-pointer hover:text-[#14213d] transition-colors"
+                className="py-3 px-4 cursor-pointer hover:text-[#1A3A5C] transition-colors"
               >
                 <div className="flex items-center gap-1.5">
                   <span>Mã Camera</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#94a3b8]" />
+                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </div>
               </th>
               <th className="py-3 px-4">Tình trạng gần nhất</th>
               <th
                 onClick={() => toggleSort('count')}
-                className="py-3 px-4 cursor-pointer hover:text-[#14213d] transition-colors"
+                className="py-3 px-4 cursor-pointer hover:text-[#1A3A5C] transition-colors"
               >
                 <div className="flex items-center gap-1.5">
                   <span>Số lần tái diễn</span>
-                  <ArrowUpDown className="w-3 h-3 text-[#94a3b8]" />
+                  <ArrowUpDown className="w-3 h-3 text-slate-400" />
                 </div>
               </th>
               <th className="py-3 px-4">Ngày gần nhất</th>
@@ -217,12 +223,12 @@ export const CameraTable: React.FC<CameraTableProps> = ({
               <th className="py-3 px-4 text-right">Chi tiết</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#edf1f7]">
+          <tbody className="divide-y divide-slate-100">
             {pageItems.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-12 text-center text-[#8290a5]">
-                  <Camera className="w-8 h-8 mx-auto text-[#cbd5e1] mb-2" />
-                  <p className="font-semibold text-sm text-[#475569] mb-1">
+                <td colSpan={9} className="py-10 text-center text-slate-500">
+                  <Camera className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                  <p className="font-semibold text-sm text-slate-700 mb-1">
                     Không tìm thấy camera phù hợp
                   </p>
                   <p className="text-xs">
@@ -239,79 +245,65 @@ export const CameraTable: React.FC<CameraTableProps> = ({
                   <tr
                     key={cam.camera}
                     onClick={() => onSelectCamera(cam)}
-                    className="hover:bg-[#f8faff] transition-colors cursor-pointer group"
+                    className="hover:bg-slate-50/90 transition-colors cursor-pointer group"
                   >
-                    {/* Priority badge */}
                     <td className="py-3 px-4 whitespace-nowrap">
                       {isP1 ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#fee2e2] text-[#b91c1c] border border-[#fca5a5]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#dc2626] animate-pulse" />
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
                           P1 (Khẩn)
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#fef3c7] text-[#92400e] border border-[#fcd34d]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#d97706]" />
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                           P2 (Theo dõi)
                         </span>
                       )}
                     </td>
 
-                    {/* Site */}
-                    <td className="py-3 px-4 font-semibold text-[#1e293b] whitespace-nowrap">
+                    <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
                       {cam.site}
                     </td>
 
-                    {/* Camera Code */}
                     <td className="py-3 px-4 whitespace-nowrap">
-                      <span className="font-mono font-bold text-sm text-[#14213d] bg-[#f1f5f9] px-2 py-0.5 rounded border border-[#e2e8f0]">
+                      <span className="font-mono font-bold text-xs text-[#1A3A5C] bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                         {cam.camera}
                       </span>
                     </td>
 
-                    {/* Latest Status */}
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-medium text-xs ${
+                        className={`inline-flex items-center px-2 py-0.5 rounded-md font-semibold text-[11px] border ${
                           isLost
-                            ? 'bg-[#fee2e2] text-[#991b1b]'
-                            : 'bg-[#fef3c7] text-[#92400e]'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isLost ? 'bg-[#ef4444]' : 'bg-[#f59e0b]'
-                          }`}
-                        />
                         {cam.status}
                       </span>
                     </td>
 
-                    {/* Recurrence count with mini progress bar */}
                     <td className="py-3 px-4 whitespace-nowrap">
                       <div className="flex items-center gap-2">
-                        <b className="text-sm font-black text-[#14213d] min-w-[28px]">
+                        <strong className="text-sm font-bold text-[#1A3A5C] font-mono tabular-nums min-w-[24px]">
                           {cam.count}
-                        </b>
-                        <span className="text-[#8492a6] text-[11px]">lần</span>
-                        <div className="w-16 h-1.5 bg-[#edf1f7] rounded-full overflow-hidden hidden sm:block">
+                        </strong>
+                        <span className="text-slate-500 text-[11px]">lần</span>
+                        <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden hidden sm:block">
                           <div
                             className={`h-full rounded-full ${
-                              isP1 ? 'bg-[#ef4444]' : 'bg-[#f59e0b]'
+                              isP1 ? 'bg-rose-500' : 'bg-amber-500'
                             }`}
                             style={{
-                              width: `${Math.min(100, (cam.count / maxRecurrence) * 100)}%`
+                              width: `${Math.min(100, (cam.count / maxRecurrence) * 100)}%`,
                             }}
                           />
                         </div>
                       </div>
                     </td>
 
-                    {/* Latest date */}
-                    <td className="py-3 px-4 text-[#475569] whitespace-nowrap font-medium">
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap font-mono tabular-nums">
                       {cam.last}
                     </td>
 
-                    {/* Evidence */}
                     <td className="py-3 px-4 text-center whitespace-nowrap">
                       {cam.evidence ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -326,8 +318,10 @@ export const CameraTable: React.FC<CameraTableProps> = ({
                       )}
                     </td>
 
-                    {/* Location Link (Link mô tả vị trí) */}
-                    <td className="py-3 px-4 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    <td
+                      className="py-3 px-4 text-center whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {cam.locationLink ? (
                         <button
                           type="button"
@@ -336,29 +330,27 @@ export const CameraTable: React.FC<CameraTableProps> = ({
                               onViewLocation({
                                 camera: cam.camera,
                                 site: cam.site,
-                                url: cam.locationLink!
+                                url: cam.locationLink!,
                               });
                             } else {
                               window.open(cam.locationLink, '_blank', 'noopener,noreferrer');
                             }
                           }}
-                          title="Bấm để xem trực tiếp ảnh vị trí camera trên web"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white border border-blue-200 transition-colors shadow-2xs group/loc cursor-pointer"
+                          title="Bấm để xem trực tiếp ảnh vị trí camera"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-50 text-[#1B5EA6] hover:bg-[#1B5EA6] hover:text-white border border-sky-200 transition-colors cursor-pointer"
                         >
-                          <MapPin className="w-3 h-3 text-blue-500 group-hover/loc:text-white" />
+                          <MapPin className="w-3 h-3" />
                           <span>Vị trí</span>
-                          <span className="w-1.5 h-1.5 rounded-full bg-blue-500 group-hover/loc:bg-white flex-shrink-0" />
                         </button>
                       ) : (
-                        <span className="text-[11px] text-[#94a3b8] italic">—</span>
+                        <span className="text-[11px] text-slate-400">—</span>
                       )}
                     </td>
 
-                    {/* View details */}
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
                         type="button"
-                        className="p-1 rounded-md text-[#94a3b8] group-hover:text-[#2f6bff] group-hover:bg-[#edf3ff] transition-colors cursor-pointer"
+                        className="p-1 rounded-lg text-slate-400 group-hover:text-[#1B5EA6] group-hover:bg-sky-50 transition-colors cursor-pointer"
                         title="Xem nhật ký kiểm tra"
                       >
                         <ChevronRight className="w-4 h-4" />
@@ -372,26 +364,21 @@ export const CameraTable: React.FC<CameraTableProps> = ({
         </table>
       </div>
 
-      {/* Pagination Footer */}
+      {/* Pagination */}
       {totalPages > 1 && (
-        <footer className="p-3.5 px-5 border-t border-[#edf1f7] bg-[#fbfcfd] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#64748b]">
-          <div>
-            Hiển thị{' '}
-            <b className="text-[#14213d]">
-              {(currentPage - 1) * pageSize + 1}
-            </b>{' '}
-            –{' '}
-            <b className="text-[#14213d]">
-              {Math.min(currentPage * pageSize, totalItems)}
-            </b>{' '}
-            trên tổng số <b className="text-[#14213d]">{totalItems}</b> camera
+        <footer className="px-4 py-3 border-t border-slate-200/80 bg-slate-50/70 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+          <div className="font-mono tabular-nums">
+            Hiển thị <strong className="text-slate-900">{(currentPage - 1) * pageSize + 1}</strong> –{' '}
+            <strong className="text-slate-900">{Math.min(currentPage * pageSize, totalItems)}</strong> /{' '}
+            <strong className="text-slate-900">{totalItems}</strong> camera
           </div>
 
           <div className="flex items-center gap-1.5">
             <button
+              type="button"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
-              className="px-2.5 py-1 rounded border border-[#e2e8f0] bg-white text-[#475569] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#f1f5f9] transition-colors cursor-pointer font-medium"
+              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 transition-colors cursor-pointer font-medium"
             >
               Trước
             </button>
@@ -399,11 +386,12 @@ export const CameraTable: React.FC<CameraTableProps> = ({
             {Array.from({ length: totalPages }, (_, i) => i + 1).map((pg) => (
               <button
                 key={pg}
+                type="button"
                 onClick={() => setCurrentPage(pg)}
-                className={`w-7 h-7 rounded text-xs font-bold transition-all cursor-pointer ${
+                className={`w-7 h-7 rounded-lg text-xs font-bold font-mono tabular-nums transition-colors cursor-pointer ${
                   currentPage === pg
-                    ? 'bg-[#2f6bff] text-white shadow-xs'
-                    : 'bg-white border border-[#e2e8f0] text-[#475569] hover:bg-[#f1f5f9]'
+                    ? 'bg-[#1B5EA6] text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                 }`}
               >
                 {pg}
@@ -411,9 +399,10 @@ export const CameraTable: React.FC<CameraTableProps> = ({
             ))}
 
             <button
+              type="button"
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
               disabled={currentPage === totalPages}
-              className="px-2.5 py-1 rounded border border-[#e2e8f0] bg-white text-[#475569] disabled:opacity-40 disabled:cursor-not-allowed hover:bg-[#f1f5f9] transition-colors cursor-pointer font-medium"
+              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 transition-colors cursor-pointer font-medium"
             >
               Sau
             </button>

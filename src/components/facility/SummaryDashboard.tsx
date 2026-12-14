@@ -4713,7 +4713,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
         );
       })()}
 
-      {/* Weekly Google Sheet Creation / Sync Modal (Phần 2 -> Google Sheet) */}
+      {/* Weekly Google Sheet Creation / Sync Modal (Phần 2 -> Google Sheet Admin & CTV) */}
       <WeeklyWarningSheetModal
         isOpen={isWeeklySheetModalOpen}
         onClose={() => setIsWeeklySheetModalOpen(false)}
@@ -4722,6 +4722,7 @@ export const SummaryDashboard: React.FC<SummaryDashboardProps> = ({
         onSelectWeekKey={key => setPart2WeekFilter(key)}
         part2Rows={part2WarningTableData.rows}
         cutoffDisplay={part2WarningTableData.yesterdayDisplay}
+        adminSchedule={adminSchedule}
         config={weeklySheetConfig}
         onConfigUpdated={nextCfg => setWeeklySheetConfig(nextCfg)}
         onSyncCompleted={() => {

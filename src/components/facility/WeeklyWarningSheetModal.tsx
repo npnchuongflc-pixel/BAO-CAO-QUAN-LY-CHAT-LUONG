@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getCurrentUserProfile, googleSignIn } from '../../services/workspaceAuth';
 import {
+  CTV_PROCESSING_SHEET_NAME,
   DEFAULT_WEEKLY_SPREADSHEET_ID,
   ExistingWeekCheckResult,
   MASTER_WEEKLY_SHEET_TITLE,
@@ -22,12 +23,13 @@ import {
   TEAM_LEADER_SHEET_NAME,
   WeeklySheetSyncResult,
   WeeklyTrackingSheetConfig,
-  checkExistingWeekReport,
-  extractWeeklySourceRowsFromPart2,
+  checkExistingWeekReportsBothRoles,
+  extractWeeklySourceRowsByRoleFromPart2,
   formatIsoShortDmy,
   saveWeeklySheetConfig,
   syncWeekReportToGoogleSheet,
 } from '../../services/weeklyWarningSheetService';
+import { AdminOffScheduleItem } from './AdminOffScheduleModal';
 import { APPS_SCRIPT_TEMPLATE } from './hygieneAppsScriptTemplate';
 
 interface WeeklyWarningSheetModalProps {
@@ -38,6 +40,7 @@ interface WeeklyWarningSheetModalProps {
   onSelectWeekKey?: (weekKey: string) => void;
   part2Rows: Part2WarningRowInput[];
   cutoffDisplay: string;
+  adminSchedule?: AdminOffScheduleItem[];
   config: WeeklyTrackingSheetConfig;
   onConfigUpdated: (nextConfig: WeeklyTrackingSheetConfig) => void;
   onSyncCompleted: (result: WeeklySheetSyncResult) => void;
@@ -54,6 +57,14 @@ const extractSpreadsheetIdFromInput = (raw: string): string => {
   return trimmed;
 };
 
+const extractOptionalSpreadsheetIdFromInput = (raw: string): string => {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{10,120})/);
+  if (match && match[1]) return match[1];
+  return trimmed;
+};
+
 export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = ({
   isOpen,
   onClose,
@@ -62,6 +73,7 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
   onSelectWeekKey,
   part2Rows,
   cutoffDisplay,
+  adminSchedule,
   config,
   onConfigUpdated,
   onSyncCompleted,
@@ -72,52 +84,133 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
   const [needsScriptUpdate, setNeedsScriptUpdate] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
   const [userLabel, setUserLabel] = useState('');
-  const [checkResult, setCheckResult] = useState<ExistingWeekCheckResult | null>(null);
-  const [syncResult, setSyncResult] = useState<WeeklySheetSyncResult | null>(null);
+
+  const [checkAdmin, setCheckAdmin] = useState<ExistingWeekCheckResult | null>(null);
+  const [checkCtv, setCheckCtv] = useState<ExistingWeekCheckResult | null>(null);
+  const [syncResults, setSyncResults] = useState<{
+    admin?: WeeklySheetSyncResult;
+    ctv?: WeeklySheetSyncResult;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   const [showPreviewRows, setShowPreviewRows] = useState(false);
+  const [previewTab, setPreviewTab] = useState<'Admin' | 'CTV'>('Admin');
   const [showSheetConfig, setShowSheetConfig] = useState(false);
 
   const [sheetIdDraft, setSheetIdDraft] = useState(
     config.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID,
   );
+  const [adminSheetNameDraft, setAdminSheetNameDraft] = useState(
+    config.adminSheetName || TEAM_LEADER_SHEET_NAME,
+  );
   const [scriptUrlDraft, setScriptUrlDraft] = useState(config.appsScriptUrl || '');
+
+  const [ctvSheetNameDraft, setCtvSheetNameDraft] = useState(
+    config.ctvSheetName || CTV_PROCESSING_SHEET_NAME,
+  );
+  const [ctvSheetIdDraft, setCtvSheetIdDraft] = useState(config.ctvSpreadsheetId || '');
+  const [ctvScriptUrlDraft, setCtvScriptUrlDraft] = useState(config.ctvAppsScriptUrl || '');
   const [savingConfig, setSavingConfig] = useState(false);
 
-  // Track auto-create attempt once per modal open so user's click on "Tạo báo cáo..." writes immediately if week doesn't exist
-  const hasAutoTriggeredOnOpenRef = useRef(false);
+  const checkSeqRef = useRef(0);
 
   useEffect(() => {
     setSheetIdDraft(config.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID);
+    setAdminSheetNameDraft(config.adminSheetName || TEAM_LEADER_SHEET_NAME);
     setScriptUrlDraft(config.appsScriptUrl || '');
+    setCtvSheetNameDraft(config.ctvSheetName || CTV_PROCESSING_SHEET_NAME);
+    setCtvSheetIdDraft(config.ctvSpreadsheetId || '');
+    setCtvScriptUrlDraft(config.ctvAppsScriptUrl || '');
   }, [config]);
 
-  const sourceRows = useMemo(() => {
-    if (!selectedWeek) return [];
-    return extractWeeklySourceRowsFromPart2(
+  const { adminRows, ctvRows } = useMemo(() => {
+    if (!selectedWeek) return { adminRows: [], ctvRows: [] };
+    return extractWeeklySourceRowsByRoleFromPart2(
       part2Rows,
       selectedWeek,
       cutoffDisplay,
       config.teamLeadersByFacility,
+      adminSchedule,
     );
-  }, [part2Rows, selectedWeek, cutoffDisplay, config.teamLeadersByFacility]);
+  }, [part2Rows, selectedWeek, cutoffDisplay, config.teamLeadersByFacility, adminSchedule]);
 
-  const summaryTotals = useMemo(
+  useEffect(() => {
+    if (adminRows.length === 0 && ctvRows.length > 0) {
+      setPreviewTab('CTV');
+    } else if (adminRows.length > 0) {
+      setPreviewTab('Admin');
+    }
+  }, [adminRows.length, ctvRows.length]);
+
+  const adminTotals = useMemo(
     () => ({
-      facilitiesCount: sourceRows.length,
-      totalNoCheckoutDays: sourceRows.reduce((s, r) => s + r.noCheckoutDays, 0),
-      totalMissingImages: sourceRows.reduce((s, r) => s + r.missingImages, 0),
+      facilitiesCount: adminRows.length,
+      noCheckoutDays: adminRows.reduce((s, r) => s + r.noCheckoutDays, 0),
+      missingImages: adminRows.reduce((s, r) => s + r.missingImages, 0),
     }),
-    [sourceRows],
+    [adminRows],
   );
+
+  const ctvTotals = useMemo(
+    () => ({
+      facilitiesCount: ctvRows.length,
+      noCheckoutDays: ctvRows.reduce((s, r) => s + r.noCheckoutDays, 0),
+      missingImages: ctvRows.reduce((s, r) => s + r.missingImages, 0),
+    }),
+    [ctvRows],
+  );
+
+  const persistCurrentConfigDraft = async (
+    configOverride?: WeeklyTrackingSheetConfig,
+  ): Promise<WeeklyTrackingSheetConfig> => {
+    const cleanId = extractSpreadsheetIdFromInput(
+      configOverride?.spreadsheetId || sheetIdDraft,
+    );
+    const cleanAdminTab =
+      (configOverride?.adminSheetName ?? adminSheetNameDraft).trim() || TEAM_LEADER_SHEET_NAME;
+    const cleanScriptUrl =
+      configOverride?.appsScriptUrl !== undefined
+        ? configOverride.appsScriptUrl
+        : scriptUrlDraft.trim();
+
+    const cleanCtvId = extractOptionalSpreadsheetIdFromInput(
+      configOverride?.ctvSpreadsheetId !== undefined
+        ? configOverride.ctvSpreadsheetId
+        : ctvSheetIdDraft,
+    );
+    const cleanCtvTab =
+      (configOverride?.ctvSheetName ?? ctvSheetNameDraft).trim() || CTV_PROCESSING_SHEET_NAME;
+    const cleanCtvScriptUrl =
+      configOverride?.ctvAppsScriptUrl !== undefined
+        ? configOverride.ctvAppsScriptUrl
+        : ctvScriptUrlDraft.trim();
+
+    const savedCfg = await saveWeeklySheetConfig({
+      spreadsheetId: cleanId,
+      spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${cleanId}/edit`,
+      adminSheetName: cleanAdminTab,
+      appsScriptUrl: cleanScriptUrl,
+      ctvSpreadsheetId: cleanCtvId,
+      ctvSpreadsheetUrl: cleanCtvId
+        ? `https://docs.google.com/spreadsheets/d/${cleanCtvId}/edit`
+        : '',
+      ctvSheetName: cleanCtvTab,
+      ctvAppsScriptUrl: cleanCtvScriptUrl,
+      teamLeadersByFacility: config.teamLeadersByFacility,
+    });
+    onConfigUpdated(savedCfg);
+    return savedCfg;
+  };
 
   const handleExecuteSync = async (
     mode: 'create' | 'update',
     preferOAuth = false,
     configOverride?: WeeklyTrackingSheetConfig,
+    scope: 'both' | 'Admin' | 'CTV' = 'both',
+    overrideChecks?: { admin: ExistingWeekCheckResult | null; ctv: ExistingWeekCheckResult | null },
   ) => {
-    if (!selectedWeek) return;
+    const targetWeek = selectedWeek;
+    if (!targetWeek) return;
     setIsSyncing(true);
     setErrorMsg('');
     if (preferOAuth) {
@@ -125,61 +218,113 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
     }
 
     try {
-      const cleanId = extractSpreadsheetIdFromInput(
-        configOverride?.spreadsheetId || sheetIdDraft,
-      );
-      const cleanScriptUrl =
-        configOverride?.appsScriptUrl !== undefined
-          ? configOverride.appsScriptUrl
-          : scriptUrlDraft.trim();
+      const savedCfg = await persistCurrentConfigDraft(configOverride);
 
-      const savedCfg = await saveWeeklySheetConfig({
-        spreadsheetId: cleanId,
-        spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${cleanId}/edit`,
-        appsScriptUrl: cleanScriptUrl,
-        teamLeadersByFacility: config.teamLeadersByFacility,
-      });
-      onConfigUpdated(savedCfg);
+      const { adminRows: latestAdminRows, ctvRows: latestCtvRows } =
+        extractWeeklySourceRowsByRoleFromPart2(
+          part2Rows,
+          targetWeek,
+          cutoffDisplay,
+          savedCfg.teamLeadersByFacility,
+          adminSchedule,
+        );
 
-      const finalRows = extractWeeklySourceRowsFromPart2(
-        part2Rows,
-        selectedWeek,
-        cutoffDisplay,
-        config.teamLeadersByFacility,
-      );
+      const effCheckAdmin = overrideChecks ? overrideChecks.admin : checkAdmin;
+      const effCheckCtv = overrideChecks ? overrideChecks.ctv : checkCtv;
 
-      const res = await syncWeekReportToGoogleSheet({
-        selectedWeek,
-        sourceRows: finalRows,
-        mode,
-        preferOAuth,
-      });
+      const shouldSyncAdmin =
+        (scope === 'both' || scope === 'Admin') &&
+        (latestAdminRows.length > 0 || (mode === 'update' && Boolean(effCheckAdmin?.weekExists)));
+      const shouldSyncCtv =
+        (scope === 'both' || scope === 'CTV') &&
+        (latestCtvRows.length > 0 || (mode === 'update' && Boolean(effCheckCtv?.weekExists)));
 
-      if (res.needsScriptUpdate) {
-        setNeedsScriptUpdate(true);
-        setErrorMsg(res.message);
+      if (!shouldSyncAdmin && !shouldSyncCtv) {
+        setErrorMsg('Tuần này không có cơ sở vi phạm nào ở cả ca Admin lẫn ca CTV.');
         return;
       }
 
-      if (!res.success) {
-        setErrorMsg(res.message);
-        return;
+      const nextSyncResults: { admin?: WeeklySheetSyncResult; ctv?: WeeklySheetSyncResult } = {};
+      const errors: string[] = [];
+      let scriptUpdateNeeded = false;
+      let lastSuccessResult: WeeklySheetSyncResult | null = null;
+
+      if (shouldSyncAdmin) {
+        const adminMode: 'create' | 'update' = effCheckAdmin?.weekExists ? 'update' : mode;
+        const adminRes = await syncWeekReportToGoogleSheet({
+          selectedWeek: targetWeek,
+          sourceRows: latestAdminRows,
+          mode: adminMode,
+          preferOAuth,
+          role: 'Admin',
+          targetSheetName: savedCfg.adminSheetName || TEAM_LEADER_SHEET_NAME,
+          spreadsheetIdOverride: savedCfg.spreadsheetId,
+          scriptUrlOverride: savedCfg.appsScriptUrl,
+        });
+        if (adminRes.success) {
+          nextSyncResults.admin = adminRes;
+          lastSuccessResult = adminRes;
+          setCheckAdmin({
+            spreadsheetFound: true,
+            spreadsheetId: adminRes.spreadsheetId,
+            spreadsheetUrl: adminRes.spreadsheetUrl,
+            weekExists: true,
+            weekCode: adminRes.weekCode,
+            sheetId: adminRes.sheetId,
+            sheetTitle: adminRes.sheetTitle,
+            existingRowCount: adminRes.totalRowsVerified,
+            tabUrl: adminRes.tabUrl,
+          });
+        } else {
+          if (adminRes.needsScriptUpdate) scriptUpdateNeeded = true;
+          errors.push(`Sheet Admin (${savedCfg.adminSheetName || TEAM_LEADER_SHEET_NAME}): ${adminRes.message}`);
+        }
       }
 
-      setNeedsScriptUpdate(false);
-      setSyncResult(res);
-      setCheckResult({
-        spreadsheetFound: true,
-        spreadsheetId: res.spreadsheetId,
-        spreadsheetUrl: res.spreadsheetUrl,
-        weekExists: true,
-        weekCode: res.weekCode,
-        sheetId: res.sheetId,
-        sheetTitle: res.sheetTitle,
-        existingRowCount: res.totalRowsVerified,
-        tabUrl: res.tabUrl,
-      });
-      onSyncCompleted(res);
+      if (shouldSyncCtv) {
+        const ctvMode: 'create' | 'update' = effCheckCtv?.weekExists ? 'update' : mode;
+        const ctvRes = await syncWeekReportToGoogleSheet({
+          selectedWeek: targetWeek,
+          sourceRows: latestCtvRows,
+          mode: ctvMode,
+          preferOAuth,
+          role: 'CTV',
+          targetSheetName: savedCfg.ctvSheetName || CTV_PROCESSING_SHEET_NAME,
+          spreadsheetIdOverride: savedCfg.ctvSpreadsheetId || savedCfg.spreadsheetId,
+          scriptUrlOverride: savedCfg.ctvAppsScriptUrl || savedCfg.appsScriptUrl,
+        });
+        if (ctvRes.success) {
+          nextSyncResults.ctv = ctvRes;
+          lastSuccessResult = ctvRes;
+          setCheckCtv({
+            spreadsheetFound: true,
+            spreadsheetId: ctvRes.spreadsheetId,
+            spreadsheetUrl: ctvRes.spreadsheetUrl,
+            weekExists: true,
+            weekCode: ctvRes.weekCode,
+            sheetId: ctvRes.sheetId,
+            sheetTitle: ctvRes.sheetTitle,
+            existingRowCount: ctvRes.totalRowsVerified,
+            tabUrl: ctvRes.tabUrl,
+          });
+        } else {
+          if (ctvRes.needsScriptUpdate) scriptUpdateNeeded = true;
+          errors.push(`Sheet CTV (${savedCfg.ctvSheetName || CTV_PROCESSING_SHEET_NAME}): ${ctvRes.message}`);
+        }
+      }
+
+      if (nextSyncResults.admin || nextSyncResults.ctv) {
+        setSyncResults(nextSyncResults);
+      }
+      setNeedsScriptUpdate(scriptUpdateNeeded);
+
+      if (errors.length > 0) {
+        setErrorMsg(errors.join(' | '));
+      }
+
+      if (lastSuccessResult) {
+        onSyncCompleted(lastSuccessResult);
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Đồng bộ Google Sheet thất bại. Dữ liệu chưa được ghi.');
     } finally {
@@ -187,54 +332,60 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
     }
   };
 
-  const runLiveCheck = async (week: SelectedWeekMeta | null, allowAutoCreate = false) => {
+  const runLiveCheck = async (week: SelectedWeekMeta | null) => {
     if (!week) return;
+    const reqId = ++checkSeqRef.current;
     setIsChecking(true);
     setErrorMsg('');
-    setSyncResult(null);
-    setCheckResult(null);
+    setSyncResults(null);
+    setCheckAdmin(null);
+    setCheckCtv(null);
     setNeedsScriptUpdate(false);
 
     try {
       const profile = getCurrentUserProfile();
       setUserLabel(profile.label);
 
-      const res = await checkExistingWeekReport(week);
-      if (res.error) {
-        setErrorMsg(res.error);
+      const { admin, ctv } = await checkExistingWeekReportsBothRoles(week);
+      if (reqId !== checkSeqRef.current) return;
+
+      const errParts: string[] = [];
+      if (admin.error) errParts.push(`Admin: ${admin.error}`);
+      if (ctv.error) errParts.push(`CTV: ${ctv.error}`);
+      if (errParts.length > 0 && !admin.result && !ctv.result) {
+        setErrorMsg(errParts.join(' | '));
         return;
       }
-      if (res.result) {
-        setCheckResult(res.result);
-        // Step 1 behavior requested by user: when clicking "Tạo báo cáo xử lý trên Google Sheet"
-        // and the week does not exist yet in "Trưởng nhóm xử lý", immediately write Part 2 rows!
-        if (allowAutoCreate && !res.result.weekExists && sourceRows.length > 0) {
-          setIsChecking(false);
-          await handleExecuteSync('create', false);
-          return;
-        }
-      }
+
+      const nextAdminCheck = admin.result || null;
+      const nextCtvCheck = ctv.result || null;
+      setCheckAdmin(nextAdminCheck);
+      setCheckCtv(nextCtvCheck);
     } catch (err: any) {
+      if (reqId !== checkSeqRef.current) return;
       setErrorMsg(err?.message || 'Không thể kiểm tra trạng thái Google Sheet.');
     } finally {
-      setIsChecking(false);
+      if (reqId === checkSeqRef.current) {
+        setIsChecking(false);
+      }
     }
   };
 
   useEffect(() => {
+    checkSeqRef.current += 1;
     if (!isOpen) {
-      hasAutoTriggeredOnOpenRef.current = false;
+      setIsChecking(false);
       return;
     }
-    setSyncResult(null);
+    setSyncResults(null);
+    setCheckAdmin(null);
+    setCheckCtv(null);
     setErrorMsg('');
     setNeedsScriptUpdate(false);
     if (selectedWeek) {
-      const shouldAutoCreate = !hasAutoTriggeredOnOpenRef.current;
-      hasAutoTriggeredOnOpenRef.current = true;
-      void runLiveCheck(selectedWeek, shouldAutoCreate);
+      void runLiveCheck(selectedWeek);
     }
-  }, [isOpen, selectedWeek?.startIso, selectedWeek?.endIso]);
+  }, [isOpen, selectedWeek?.key, selectedWeek?.startIso, selectedWeek?.endIso]);
 
   if (!isOpen) return null;
 
@@ -252,22 +403,14 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
     setSavingConfig(true);
     setErrorMsg('');
     try {
-      const cleanId = extractSpreadsheetIdFromInput(sheetIdDraft);
-      const cleanScriptUrl = scriptUrlDraft.trim();
-      const updated = await saveWeeklySheetConfig({
-        spreadsheetId: cleanId,
-        spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${cleanId}/edit`,
-        appsScriptUrl: cleanScriptUrl,
-        teamLeadersByFacility: config.teamLeadersByFacility,
-      });
-      onConfigUpdated(updated);
+      const updated = await persistCurrentConfigDraft();
       if (!retrySyncMode) {
         setShowSheetConfig(false);
       }
       if (retrySyncMode && selectedWeek) {
-        await handleExecuteSync(retrySyncMode, false, updated);
+        await handleExecuteSync(retrySyncMode, false, updated, 'both');
       } else if (selectedWeek) {
-        await runLiveCheck(selectedWeek, false);
+        await runLiveCheck(selectedWeek);
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Không thể lưu cấu hình Google Sheet / Apps Script.');
@@ -297,11 +440,28 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
 
   const weekStartDmy = selectedWeek ? formatIsoShortDmy(selectedWeek.startIso) : '';
   const weekEndDmy = selectedWeek ? formatIsoShortDmy(selectedWeek.endIso) : '';
-  const activeSpreadsheetId =
-    checkResult?.spreadsheetId || config.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID;
-  const activeSpreadsheetUrl = `https://docs.google.com/spreadsheets/d/${activeSpreadsheetId}/edit`;
-  const existingTabUrl = checkResult?.tabUrl || checkResult?.spreadsheetUrl || activeSpreadsheetUrl;
-  const currentSyncMode: 'create' | 'update' = checkResult?.weekExists ? 'update' : 'create';
+
+  const adminSheetTitle = (config.adminSheetName || TEAM_LEADER_SHEET_NAME).trim();
+  const ctvSheetTitle = (config.ctvSheetName || CTV_PROCESSING_SHEET_NAME).trim();
+  const activeAdminSpreadsheetId =
+    checkAdmin?.spreadsheetId || config.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID;
+  const activeCtvSpreadsheetId =
+    checkCtv?.spreadsheetId || config.ctvSpreadsheetId || activeAdminSpreadsheetId;
+
+  const adminTabUrl =
+    checkAdmin?.tabUrl ||
+    checkAdmin?.spreadsheetUrl ||
+    `https://docs.google.com/spreadsheets/d/${activeAdminSpreadsheetId}/edit`;
+  const ctvTabUrl =
+    checkCtv?.tabUrl ||
+    checkCtv?.spreadsheetUrl ||
+    `https://docs.google.com/spreadsheets/d/${activeCtvSpreadsheetId}/edit`;
+
+  const anyWeekExists = Boolean(checkAdmin?.weekExists || checkCtv?.weekExists);
+  const currentSyncMode: 'create' | 'update' = anyWeekExists ? 'update' : 'create';
+
+  const hasSyncSuccess = Boolean(syncResults?.admin?.success || syncResults?.ctv?.success);
+  const activePreviewRows = previewTab === 'Admin' ? adminRows : ctvRows;
 
   return (
     <div
@@ -310,7 +470,7 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
       aria-modal="true"
       aria-labelledby="weekly-gsheet-modal-title"
     >
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 bg-gradient-to-r from-[#1A3A5C] to-[#1B5EA6] text-white flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -319,22 +479,36 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
             </div>
             <div>
               <h3 id="weekly-gsheet-modal-title" className="text-sm sm:text-base font-bold">
-                Ghi Báo Cáo Xử Lý Tuần Vào Sheet “{TEAM_LEADER_SHEET_NAME}”
+                Đồng Bộ Báo Cáo Xử Lý Tuần Tách Riêng Sheet Admin &amp; Sheet CTV
               </h3>
               <div className="text-xs text-sky-100 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span>
-                  Sheet đích: <strong className="text-white">{TEAM_LEADER_SHEET_NAME}</strong> • ID:{' '}
-                  <strong className="text-white font-mono">{activeSpreadsheetId}</strong>
+                  Admin: <strong className="text-white">{adminSheetTitle}</strong>
                 </span>
-                {isSafeSpreadsheetUrl(existingTabUrl) && (
+                <span>•</span>
+                <span>
+                  CTV: <strong className="text-white">{ctvSheetTitle}</strong>
+                </span>
+                {isSafeSpreadsheetUrl(adminTabUrl) && (
                   <a
-                    href={existingTabUrl}
+                    href={adminTabUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white font-semibold transition-colors"
                   >
                     <ExternalLink className="w-3 h-3" />
-                    <span>Mở Google Sheet</span>
+                    <span>Mở Sheet Admin</span>
+                  </a>
+                )}
+                {isSafeSpreadsheetUrl(ctvTabUrl) && (
+                  <a
+                    href={ctvTabUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-400/25 hover:bg-purple-400/40 text-white font-semibold transition-colors"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Mở Sheet CTV</span>
                   </a>
                 )}
                 {userLabel && <span className="text-emerald-200">• Google: {userLabel}</span>}
@@ -357,7 +531,7 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                Tuần đang chọn tại Phần 2
+                Tuần đang chọn tại Phần 2 (Tự động chia lỗi theo Lịch nghỉ Admin)
               </span>
               {selectedWeek ? (
                 <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -383,8 +557,9 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                     <button
                       key={w.key}
                       type="button"
+                      disabled={isSyncing}
                       onClick={() => onSelectWeekKey(w.key)}
-                      className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
                         active
                           ? 'bg-[#1B5EA6] text-white border-[#1B5EA6]'
                           : 'bg-white text-slate-600 border-slate-200 hover:border-[#1B5EA6]'
@@ -400,97 +575,201 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
 
           {selectedWeek && (
             <>
-              {/* Summary from part2WarningTableData.rows */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div className="p-3 rounded-xl border border-rose-200 bg-rose-50/70">
-                  <span className="text-[11px] font-semibold text-rose-700 block">
-                    Cơ sở cần xử lý (Từ Phần 2)
-                  </span>
-                  <span className="text-lg font-extrabold text-rose-800 font-mono tabular-nums">
-                    {summaryTotals.facilitiesCount} cơ sở
-                  </span>
-                  <span className="block text-[10.5px] text-rose-600 mt-0.5">
-                    Gồm cơ sở thiếu ảnh hoặc không check out trong tuần
-                  </span>
+              {/* Split Summary Cards: Admin Sheet vs CTV Sheet */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* Admin card */}
+                <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50/60 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#1A3A5C]">
+                      <span className="px-1.5 py-0.5 rounded bg-[#1B5EA6] text-white text-[10px]">
+                        Admin làm
+                      </span>
+                      <span className="truncate">{adminSheetTitle}</span>
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-[#1B5EA6]">
+                      {adminTotals.facilitiesCount} cơ sở
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-700">
+                    <span>
+                      Không CO:{' '}
+                      <strong className="font-mono text-rose-700">
+                        {adminTotals.noCheckoutDays} ngày
+                      </strong>
+                    </span>
+                    <span>•</span>
+                    <span>
+                      Thiếu ảnh:{' '}
+                      <strong className="font-mono text-amber-700">
+                        {adminTotals.missingImages} ảnh
+                      </strong>
+                    </span>
+                    <span>•</span>
+                    <span className="text-slate-500">
+                      {checkAdmin?.weekExists
+                        ? `Đã có ${checkAdmin.existingRowCount} dòng`
+                        : 'Chưa có tuần này'}
+                    </span>
+                  </div>
                 </div>
-                <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/70">
-                  <span className="text-[11px] font-semibold text-amber-800 block">
-                    Tổng ngày không check out
-                  </span>
-                  <span className="text-lg font-extrabold text-amber-900 font-mono tabular-nums">
-                    {summaryTotals.totalNoCheckoutDays} ngày
-                  </span>
-                  <span className="block text-[10.5px] text-amber-700 mt-0.5">
-                    Khớp 100% cột Không làm (Tuần {selectedWeek.weekNumber})
-                  </span>
-                </div>
-                <div className="p-3 rounded-xl border border-sky-200 bg-sky-50/70">
-                  <span className="text-[11px] font-semibold text-[#1B5EA6] block">
-                    Tổng số ảnh thiếu
-                  </span>
-                  <span className="text-lg font-extrabold text-[#1A3A5C] font-mono tabular-nums">
-                    {summaryTotals.totalMissingImages} ảnh
-                  </span>
-                  <span className="block text-[10.5px] text-sky-700 mt-0.5">
-                    Khớp 100% cột Thiếu ảnh (Tuần {selectedWeek.weekNumber})
-                  </span>
+
+                {/* CTV card */}
+                <div className="p-3.5 rounded-xl border border-purple-200 bg-purple-50/60 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-purple-950">
+                      <span className="px-1.5 py-0.5 rounded bg-purple-700 text-white text-[10px]">
+                        CTV làm (Admin nghỉ)
+                      </span>
+                      <span className="truncate">{ctvSheetTitle}</span>
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-purple-800">
+                      {ctvTotals.facilitiesCount} cơ sở
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-700">
+                    <span>
+                      Không CO:{' '}
+                      <strong className="font-mono text-rose-700">
+                        {ctvTotals.noCheckoutDays} ngày
+                      </strong>
+                    </span>
+                    <span>•</span>
+                    <span>
+                      Thiếu ảnh:{' '}
+                      <strong className="font-mono text-amber-700">
+                        {ctvTotals.missingImages} ảnh
+                      </strong>
+                    </span>
+                    <span>•</span>
+                    <span className="text-slate-500">
+                      {checkCtv?.weekExists
+                        ? `Đã có ${checkCtv.existingRowCount} dòng`
+                        : 'Chưa có tuần này'}
+                    </span>
+                  </div>
                 </div>
               </div>
 
               {/* Action bar */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowPreviewRows(v => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5 text-slate-500" />
-                  <span>
-                    {showPreviewRows
-                      ? 'Ẩn danh sách dòng nguồn'
-                      : `Xem trước ${sourceRows.length} dòng ghi vào "${TEAM_LEADER_SHEET_NAME}"`}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSheetConfig(v => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
-                >
-                  <Settings2 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Cấu hình Link Sheet &amp; Apps Script</span>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPreviewRows(v => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-slate-500" />
+                    <span>
+                      {showPreviewRows
+                        ? 'Ẩn danh sách tách 2 sheet'
+                        : `Xem trước tách dòng (Admin: ${adminRows.length} | CTV: ${ctvRows.length})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSheetConfig(v => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                  >
+                    <Settings2 className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Cấu hình Sheet Admin, CTV &amp; Apps Script</span>
+                  </button>
+                </div>
+
+                <span className="text-[11px] font-mono text-slate-500">
+                  Tổng Phần 2: {adminTotals.noCheckoutDays + ctvTotals.noCheckoutDays} ngày KCO •{' '}
+                  {adminTotals.missingImages + ctvTotals.missingImages} ảnh thiếu
+                </span>
               </div>
 
-              {/* Collapsible Sheet ID & Apps Script URL Config */}
+              {/* Collapsible Config */}
               {showSheetConfig && (
                 <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
-                  <div>
-                    <label className="block font-bold text-slate-700">
-                      Link hoặc ID file Google Sheet cố định ({MASTER_WEEKLY_SHEET_TITLE})
-                    </label>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Mặc định trỏ thẳng vào file bạn cung cấp (<span className="font-mono">{DEFAULT_WEEKLY_SPREADSHEET_ID}</span>) và ghi vào sheet <strong>“{TEAM_LEADER_SHEET_NAME}”</strong>.
-                    </p>
-                    <input
-                      type="text"
-                      value={sheetIdDraft}
-                      onChange={e => setSheetIdDraft(e.target.value)}
-                      placeholder={DEFAULT_WEEKLY_SPREADSHEET_ID}
-                      className="mt-1.5 w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-xs text-slate-800 focus:outline-none focus:border-[#1B5EA6]"
-                    />
-                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {/* Admin Config */}
+                    <div className="p-3 rounded-lg border border-sky-200 bg-white space-y-2">
+                      <span className="block font-bold text-[#1A3A5C]">
+                        1. Cấu hình Sheet Admin
+                      </span>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Link hoặc ID Google Sheet chính ({MASTER_WEEKLY_SHEET_TITLE})
+                        </label>
+                        <input
+                          type="text"
+                          value={sheetIdDraft}
+                          onChange={e => setSheetIdDraft(e.target.value)}
+                          placeholder={DEFAULT_WEEKLY_SPREADSHEET_ID}
+                          className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-[11px] text-slate-800 focus:outline-none focus:border-[#1B5EA6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Tên tab Sheet Admin
+                        </label>
+                        <input
+                          type="text"
+                          value={adminSheetNameDraft}
+                          onChange={e => setAdminSheetNameDraft(e.target.value)}
+                          placeholder={TEAM_LEADER_SHEET_NAME}
+                          className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] text-slate-800 focus:outline-none focus:border-[#1B5EA6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          URL Apps Script (<span className="font-mono">/exec</span>)
+                        </label>
+                        <input
+                          type="text"
+                          value={scriptUrlDraft}
+                          onChange={e => setScriptUrlDraft(e.target.value)}
+                          placeholder="https://script.google.com/macros/s/.../exec"
+                          className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-[11px] text-slate-800 focus:outline-none focus:border-[#1B5EA6]"
+                        />
+                      </div>
+                    </div>
 
-                  <div>
-                    <label className="block font-bold text-slate-700">
-                      URL Web App Google Apps Script (<span className="font-mono">/exec</span>) — ghi không cần đăng nhập
-                    </label>
-                    <input
-                      type="text"
-                      value={scriptUrlDraft}
-                      onChange={e => setScriptUrlDraft(e.target.value)}
-                      placeholder="https://script.google.com/macros/s/.../exec"
-                      className="mt-1.5 w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-xs text-slate-800 focus:outline-none focus:border-[#1B5EA6]"
-                    />
+                    {/* CTV Config */}
+                    <div className="p-3 rounded-lg border border-purple-200 bg-white space-y-2">
+                      <span className="block font-bold text-purple-950">
+                        2. Cấu hình Sheet CTV
+                      </span>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Tên tab Sheet CTV (mặc định tạo trong cùng file Google Sheet)
+                        </label>
+                        <input
+                          type="text"
+                          value={ctvSheetNameDraft}
+                          onChange={e => setCtvSheetNameDraft(e.target.value)}
+                          placeholder={CTV_PROCESSING_SHEET_NAME}
+                          className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] text-slate-800 focus:outline-none focus:border-purple-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Link / ID file Sheet CTV riêng (để trống nếu dùng chung file với Admin)
+                        </label>
+                        <input
+                          type="text"
+                          value={ctvSheetIdDraft}
+                          onChange={e => setCtvSheetIdDraft(e.target.value)}
+                          placeholder="(Dùng chung file Google Sheet với Admin)"
+                          className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-[11px] text-slate-800 focus:outline-none focus:border-purple-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          URL Apps Script riêng cho file CTV (để trống nếu dùng chung Apps Script)
+                        </label>
+                        <input
+                          type="text"
+                          value={ctvScriptUrlDraft}
+                          onChange={e => setCtvScriptUrlDraft(e.target.value)}
+                          placeholder="(Dùng chung Apps Script với Admin)"
+                          className="mt-1 w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-mono text-[11px] text-slate-800 focus:outline-none focus:border-purple-600"
+                        />
+                      </div>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -505,7 +784,7 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                         <Copy className="w-3.5 h-3.5 text-slate-500" />
                       )}
                       <span>
-                        {copiedScript ? 'Đã sao chép mã Apps Script mới' : 'Sao chép mã Apps Script mới'}
+                        {copiedScript ? 'Đã sao chép mã Apps Script v9' : 'Sao chép mã Apps Script mới (v9)'}
                       </span>
                     </button>
 
@@ -521,33 +800,62 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                 </div>
               )}
 
-              {/* Collapsible Preview Table */}
+              {/* Collapsible Preview Table with Admin / CTV Tabs */}
               {showPreviewRows && (
                 <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab('Admin')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                          previewTab === 'Admin'
+                            ? 'bg-[#1B5EA6] text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Sheet Admin: {adminSheetTitle} ({adminRows.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab('CTV')}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                          previewTab === 'CTV'
+                            ? 'bg-purple-700 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Sheet CTV: {ctvSheetTitle} ({ctvRows.length})
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-slate-500">
+                      {previewTab === 'Admin'
+                        ? 'Chỉ gồm lỗi các ngày Admin làm việc'
+                        : 'Chỉ gồm lỗi các ngày Admin nghỉ (CTV làm thay)'}
+                    </span>
+                  </div>
                   <div className="max-h-56 overflow-auto">
                     <table className="w-full text-left text-[11px]">
-                      <thead className="bg-slate-100 text-slate-600 uppercase font-bold sticky top-0">
+                      <thead className="bg-slate-50 text-slate-600 uppercase font-bold sticky top-0 border-b border-slate-200">
                         <tr>
                           <th className="p-2">Mã hồ sơ</th>
                           <th className="p-2">Thời gian</th>
-                          <th className="p-2 text-center">Tháng</th>
                           <th className="p-2 text-center">Tuần</th>
-                          <th className="p-2 text-center">Ngày chốt</th>
                           <th className="p-2">Cơ sở</th>
                           <th className="p-2 text-center">KCO</th>
                           <th className="p-2 text-center">Thiếu ảnh</th>
-                          <th className="p-2">Chi tiết các ngày vi phạm</th>
+                          <th className="p-2">Chi tiết ngày vi phạm ({previewTab})</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {sourceRows.length === 0 ? (
+                        {activePreviewRows.length === 0 ? (
                           <tr>
-                            <td colSpan={9} className="p-4 text-center text-slate-500">
-                              Tuần này không có cơ sở nào thiếu ảnh hoặc không check out.
+                            <td colSpan={7} className="p-4 text-center text-slate-500">
+                              Tuần này không có vi phạm nào thuộc ca {previewTab}.
                             </td>
                           </tr>
                         ) : (
-                          sourceRows.map(row => (
+                          activePreviewRows.map(row => (
                             <tr key={row.recordCode} className="hover:bg-slate-50">
                               <td className="p-2 font-mono text-[10px] text-slate-600 whitespace-nowrap font-semibold">
                                 {row.recordCode}
@@ -555,14 +863,8 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                               <td className="p-2 font-mono text-[10.5px] text-slate-700 whitespace-nowrap">
                                 {row.weekDateRange}
                               </td>
-                              <td className="p-2 text-center font-mono text-slate-700 whitespace-nowrap">
-                                {row.monthLabel}
-                              </td>
                               <td className="p-2 text-center font-mono font-semibold text-[#1B5EA6] whitespace-nowrap">
                                 {row.weekOnlyLabel}
-                              </td>
-                              <td className="p-2 text-center font-mono text-slate-700 whitespace-nowrap">
-                                {row.cutoffDate}
                               </td>
                               <td className="p-2 font-semibold text-slate-800 whitespace-nowrap">
                                 {row.coSo}
@@ -583,29 +885,29 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                 </div>
               )}
 
-              {/* Honest Error Banner */}
+              {/* Error Banner */}
               {errorMsg && !needsScriptUpdate && (
                 <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                   <div>
-                    <p className="font-bold">Chưa ghi được lên sheet “{TEAM_LEADER_SHEET_NAME}”</p>
+                    <p className="font-bold">Có lỗi khi đồng bộ Google Sheet</p>
                     <p className="mt-0.5">{errorMsg}</p>
                   </div>
                 </div>
               )}
 
-              {/* One-Time Apps Script Update Card */}
+              {/* One-Time Apps Script v9 Update Card */}
               {needsScriptUpdate && (
                 <div className="p-4 rounded-xl border-2 border-amber-300 bg-amber-50 space-y-3">
                   <div className="flex items-start gap-2.5">
                     <Code2 className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
                     <div className="space-y-1.5">
                       <h4 className="font-bold text-amber-950 text-xs sm:text-sm">
-                        Cập nhật Apps Script phiên bản mới (v8): Tự điền “Thời gian cập nhật” khi tích duyệt trên Sheet
+                        Cập nhật Apps Script phiên bản mới (v9): Tự tách sheet Admin &amp; sheet CTV
                       </h4>
                       <p className="text-amber-900 leading-relaxed">
                         {errorMsg ||
-                          `Apps Script hiện tại trên Google Sheet (${activeSpreadsheetId}) cần được cập nhật lên phiên bản v8 để tự động ghi "Thời gian cập nhật" (cột N) và cập nhật "Trạng thái xử lý" (cột Q) ngay khi tích trực tiếp ô "Trưởng nhóm đã duyệt" (cột K) trong sheet "${TEAM_LEADER_SHEET_NAME}". Chỉ cần làm 1 lần:`}
+                          `Apps Script hiện tại trên Google Sheet (${activeAdminSpreadsheetId}) cần được cập nhật lên phiên bản v9 để tự động ghi đúng tách biệt 2 sheet "${adminSheetTitle}" và "${ctvSheetTitle}" cũng như kích hoạt onEdit tự động trên cả 2 tab.`}
                       </p>
                       <ol className="list-decimal pl-4 space-y-1 text-amber-950 text-[11.5px]">
                         <li>
@@ -613,15 +915,14 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                           <strong>Tiện ích mở rộng &gt; Apps Script</strong>.
                         </li>
                         <li>
-                          Bấm <strong>1. Sao chép mã Apps Script mới</strong> bên dưới, thay thế toàn bộ mã trong{' '}
+                          Bấm <strong>1. Sao chép mã Apps Script mới (v9)</strong> bên dưới, thay thế toàn bộ mã trong{' '}
                           <span className="font-mono">Code.gs</span> và nhấn Lưu (Ctrl+S).
                         </li>
                         <li>
                           <strong>Quan trọng:</strong> Nhấn{' '}
                           <strong>Triển khai &gt; Quản lý các mục đã triển khai &gt; biểu tượng bút (Chỉnh sửa) &gt; Phiên bản: Phiên bản mới &gt; Triển khai</strong>{' '}
-                          (giữ nguyên URL <span className="font-mono">/exec</span> cũ), hoặc{' '}
-                          <strong>Triển khai &gt; Triển khai mới</strong> (Ai có quyền truy cập: <strong>Bất kỳ ai</strong>). Sau đó bấm{' '}
-                          <strong>Lưu URL &amp; Ghi ngay</strong>.
+                          (giữ nguyên URL <span className="font-mono">/exec</span> cũ), rồi bấm{' '}
+                          <strong>Lưu URL &amp; Đồng bộ ngay</strong>.
                         </li>
                       </ol>
                     </div>
@@ -639,25 +940,25 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                         <Copy className="w-3.5 h-3.5" />
                       )}
                       <span>
-                        {copiedScript ? 'Đã sao chép mã Code.gs mới!' : '1. Sao chép mã Apps Script mới'}
+                        {copiedScript ? 'Đã sao chép mã Code.gs v9!' : '1. Sao chép mã Apps Script mới (v9)'}
                       </span>
                     </button>
-                    {isSafeSpreadsheetUrl(existingTabUrl) && (
+                    {isSafeSpreadsheetUrl(adminTabUrl) && (
                       <a
-                        href={existingTabUrl}
+                        href={adminTabUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-300 bg-white hover:bg-amber-100/60 text-amber-950 font-semibold transition-colors"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Mở Google Sheet (“{TEAM_LEADER_SHEET_NAME}”)</span>
+                        <span>Mở Google Sheet</span>
                       </a>
                     )}
                   </div>
 
                   <div className="pt-1 space-y-1.5">
                     <label className="block font-bold text-amber-950 text-[11px]">
-                      2. Dán URL Web App Apps Script (/exec) sau khi triển khai (hoặc giữ nguyên URL hiện tại nếu bạn cập nhật bản triển khai cũ):
+                      2. URL Web App Apps Script (/exec):
                     </label>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
@@ -675,7 +976,7 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${(savingConfig || isSyncing) ? 'animate-spin' : ''}`} />
                         <span>
-                          {savingConfig || isSyncing ? 'Đang ghi & kiểm tra...' : 'Lưu URL & Ghi ngay'}
+                          {savingConfig || isSyncing ? 'Đang ghi & kiểm tra...' : 'Lưu URL & Đồng bộ ngay'}
                         </span>
                       </button>
                     </div>
@@ -683,7 +984,7 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
 
                   <div className="pt-2 border-t border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
                     <span>
-                      Hoặc nếu bạn là chủ file Google Sheet và muốn ghi ngay lập tức bằng tài khoản Google:
+                      Hoặc ghi trực tiếp bằng tài khoản Google Workspace (nếu là chủ file Sheet):
                     </span>
                     <button
                       type="button"
@@ -699,57 +1000,84 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                 </div>
               )}
 
-              {/* Checking / Auto-writing Loader */}
-              {(isChecking || (isSyncing && !syncResult)) && !needsScriptUpdate && (
+              {/* Checking / Syncing Loader */}
+              {(isChecking || (isSyncing && !hasSyncSuccess)) && !needsScriptUpdate && (
                 <div className="p-4 rounded-xl border border-sky-200 bg-sky-50 text-sky-900 flex items-center gap-2.5">
                   <RefreshCw className="w-4 h-4 animate-spin text-[#1B5EA6]" />
                   <span>
                     {isSyncing
-                      ? `Đang ghi ${sourceRows.length} cơ sở (cột Trưởng nhóm đã duyệt & Phương án xử lý) vào sheet "${TEAM_LEADER_SHEET_NAME}" và đọc kiểm tra lại...`
-                      : `Đang kiểm tra sheet "${TEAM_LEADER_SHEET_NAME}" xem tuần ${weekStartDmy}–${weekEndDmy} đã có dữ liệu chưa...`}
+                      ? `Đang đồng bộ tách riêng Sheet Admin (${adminRows.length} CS) & Sheet CTV (${ctvRows.length} CS) và đọc kiểm tra lại...`
+                      : `Đang kiểm tra Sheet Admin & Sheet CTV cho tuần ${weekStartDmy}–${weekEndDmy}...`}
                   </span>
                 </div>
               )}
 
-              {/* Verified Success Result */}
-              {syncResult && syncResult.success && (
+              {/* Verified Success Result (shows results for whichever sheets synced) */}
+              {hasSyncSuccess && (
                 <div className="p-4 rounded-xl border border-emerald-300 bg-emerald-50 space-y-3">
                   <div className="flex items-start gap-2.5">
                     <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
+                    <div className="space-y-2 flex-1">
                       <h4 className="font-bold text-emerald-950 text-xs sm:text-sm">
-                        {syncResult.mode === 'create'
-                          ? `Đã ghi thành công vào sheet “${TEAM_LEADER_SHEET_NAME}” & xác minh dữ liệu`
-                          : `Đã cập nhật thành công sheet “${TEAM_LEADER_SHEET_NAME}” & xác minh dữ liệu`}
+                        Đã đồng bộ dữ liệu tuần {weekStartDmy}–{weekEndDmy} &amp; xác minh đọc lại
                       </h4>
-                      <p className="text-emerald-900">{syncResult.message}</p>
-                      <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-mono">
-                        <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800">
-                          Đồng bộ lúc: {syncResult.syncedAt}
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800">
-                          Cập nhật: {syncResult.updatedCount}
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800">
-                          Thêm mới: {syncResult.addedCount}
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800">
-                          Không còn cảnh báo: {syncResult.resolvedCount}
-                        </span>
-                      </div>
+
+                      {syncResults?.admin?.success && (
+                        <div className="p-2.5 rounded-lg bg-white border border-emerald-200 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-[#1A3A5C]">
+                              Sheet Admin: “{syncResults.admin.sheetTitle}”
+                            </span>
+                            {isSafeSpreadsheetUrl(syncResults.admin.tabUrl) && (
+                              <a
+                                href={syncResults.admin.tabUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#1B5EA6] hover:underline font-bold"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Mở Sheet Admin</span>
+                              </a>
+                            )}
+                          </div>
+                          <p className="text-emerald-900">{syncResults.admin.message}</p>
+                        </div>
+                      )}
+
+                      {syncResults?.ctv?.success && (
+                        <div className="p-2.5 rounded-lg bg-white border border-purple-200 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-purple-950">
+                              Sheet CTV: “{syncResults.ctv.sheetTitle}”
+                            </span>
+                            {isSafeSpreadsheetUrl(syncResults.ctv.tabUrl) && (
+                              <a
+                                href={syncResults.ctv.tabUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-purple-800 hover:underline font-bold"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Mở Sheet CTV</span>
+                              </a>
+                            )}
+                          </div>
+                          <p className="text-purple-950">{syncResults.ctv.message}</p>
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {isSafeSpreadsheetUrl(syncResult.tabUrl) && (
-                      <a
-                        href={syncResult.tabUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-2xs transition-colors"
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {!syncResults?.ctv?.success && ctvRows.length > 0 && !needsScriptUpdate && (
+                      <button
+                        type="button"
+                        onClick={() => void handleExecuteSync(currentSyncMode, false, undefined, 'CTV')}
+                        disabled={isSyncing}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold cursor-pointer disabled:opacity-60"
                       >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Mở Google Sheet tuần này</span>
-                      </a>
+                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                        <span>Đồng bộ Sheet CTV ({ctvRows.length} CS)</span>
+                      </button>
                     )}
                     <button
                       type="button"
@@ -762,30 +1090,46 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                 </div>
               )}
 
-              {/* Second-Click Confirmation Dialog when week already exists */}
-              {!isChecking && !isSyncing && !syncResult?.success && checkResult?.weekExists && (
+              {/* Confirmation when either sheet already has the week */}
+              {!isChecking && !isSyncing && !hasSyncSuccess && anyWeekExists && (
                 <div className="p-4 rounded-xl border-2 border-amber-300 bg-amber-50 space-y-3">
                   <div className="flex items-start gap-2.5">
                     <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                     <div className="space-y-1.5">
                       <p className="font-bold text-amber-950 text-xs sm:text-sm leading-relaxed">
-                        Báo cáo tuần [{weekStartDmy}–{weekEndDmy}] đã được tạo. Bạn muốn mở báo cáo hiện có hay cập nhật lại dữ liệu từ Phần 2?
+                        Báo cáo tuần [{weekStartDmy}–{weekEndDmy}] đã tồn tại trên Google Sheet. Bạn muốn mở báo cáo hay cập nhật lại tách riêng cho cả Admin &amp; CTV?
                       </p>
                       <p className="text-[11px] text-amber-900 leading-relaxed">
-                        Dữ liệu tuần này đang có trong sheet <strong className="font-mono">{checkResult.sheetTitle}</strong> ({checkResult.existingRowCount} hồ sơ). Khi chọn <strong>“Cập nhật lại”</strong>, hệ thống chỉ cập nhật lại cột số liệu nguồn từ Phần 2 của đúng tuần này, thêm cơ sở mới phát sinh, đánh dấu <em>“Không còn cảnh báo sau cập nhật”</em> nếu đã khắc phục và <strong>giữ nguyên toàn bộ ô Trưởng nhóm đã duyệt, Phương án xử lý, Ghi chú &amp; xác nhận của QLCL</strong> (các tuần khác giữ nguyên 100%).
+                        Hiện trạng tuần này —{' '}
+                        <strong>Admin ({adminSheetTitle})</strong>:{' '}
+                        {checkAdmin?.weekExists ? `${checkAdmin.existingRowCount} hồ sơ` : 'chưa có'} •{' '}
+                        <strong>CTV ({ctvSheetTitle})</strong>:{' '}
+                        {checkCtv?.weekExists ? `${checkCtv.existingRowCount} hồ sơ` : 'chưa có'}. Khi chọn{' '}
+                        <strong>“Cập nhật cả 2 sheet”</strong>, hệ thống giữ nguyên các ô đã duyệt/xử lý và chỉ cập nhật số liệu Phần 2 theo đúng ngày Admin / CTV trực.
                       </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                    {isSafeSpreadsheetUrl(existingTabUrl) && (
+                    {isSafeSpreadsheetUrl(adminTabUrl) && checkAdmin?.weekExists && (
                       <a
-                        href={existingTabUrl}
+                        href={adminTabUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-2xs transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-2xs transition-colors"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Mở báo cáo hiện có</span>
+                        <span>Mở Sheet Admin</span>
+                      </a>
+                    )}
+                    {isSafeSpreadsheetUrl(ctvTabUrl) && checkCtv?.weekExists && (
+                      <a
+                        href={ctvTabUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold shadow-2xs transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Mở Sheet CTV</span>
                       </a>
                     )}
                     <button
@@ -798,28 +1142,29 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleExecuteSync('update')}
+                      onClick={() => void handleExecuteSync('update', false, undefined, 'both')}
                       disabled={isSyncing}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B5EA6] hover:bg-[#154b86] text-white font-bold shadow-2xs transition-colors cursor-pointer disabled:opacity-60"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                      <span>Cập nhật lại</span>
+                      <span>Cập nhật cả 2 sheet (Admin &amp; CTV)</span>
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* Manual action box if user switched week inside modal or retrying after script setup */}
-              {!isChecking && !isSyncing && !syncResult?.success && !needsScriptUpdate && (!checkResult || !checkResult.weekExists) && (
+              {/* Create button if neither sheet has the week yet */}
+              {!isChecking && !isSyncing && !hasSyncSuccess && !needsScriptUpdate && !anyWeekExists && (
                 <div className="p-4 rounded-xl border border-sky-200 bg-sky-50/70 space-y-3">
                   <div className="space-y-1">
                     <p className="font-bold text-[#1A3A5C] text-xs sm:text-sm">
-                      Ghi tuần {weekStartDmy}–{weekEndDmy} vào sheet “{TEAM_LEADER_SHEET_NAME}”
+                      Tạo báo cáo tuần {weekStartDmy}–{weekEndDmy} vào 2 sheet Admin &amp; CTV
                     </p>
                     <p className="text-slate-600 leading-relaxed">
-                      Dữ liệu từ Phần 2 gồm <strong>{sourceRows.length} cơ sở</strong> sẽ được ghi vào sheet{' '}
-                      <strong className="text-[#1A3A5C]">“{TEAM_LEADER_SHEET_NAME}”</strong> với đầy đủ cột số liệu +{' '}
-                      <strong>Trưởng nhóm đã duyệt</strong> &amp; <strong>Phương án xử lý</strong>.
+                      Lỗi ngày Admin làm (<strong>{adminRows.length} CS</strong>) sẽ ghi vào{' '}
+                      <strong className="text-[#1A3A5C]">“{adminSheetTitle}”</strong>; lỗi ngày Admin nghỉ / CTV làm (
+                      <strong>{ctvRows.length} CS</strong>) sẽ ghi vào{' '}
+                      <strong className="text-purple-800">“{ctvSheetTitle}”</strong>.
                     </p>
                   </div>
 
@@ -834,15 +1179,15 @@ export const WeeklyWarningSheetModal: React.FC<WeeklyWarningSheetModalProps> = (
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleExecuteSync('create')}
-                      disabled={isSyncing || sourceRows.length === 0}
+                      onClick={() => void handleExecuteSync('create', false, undefined, 'both')}
+                      disabled={isSyncing || (adminRows.length === 0 && ctvRows.length === 0)}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold shadow-2xs transition-colors cursor-pointer"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5" />
                       <span>
-                        {sourceRows.length === 0
+                        {adminRows.length === 0 && ctvRows.length === 0
                           ? 'Tuần này không có cơ sở vi phạm'
-                          : `Ghi vào sheet "${TEAM_LEADER_SHEET_NAME}" (${sourceRows.length} cơ sở)`}
+                          : `Đồng bộ Sheet Admin (${adminRows.length}) & CTV (${ctvRows.length})`}
                       </span>
                     </button>
                   </div>

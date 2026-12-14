@@ -117,7 +117,7 @@ function doPost(e) {
         schemaVersion: WEEKLY_SCHEMA_VERSION_,
         spreadsheetId: ss.getId(),
         spreadsheetName: ss.getName(),
-        message: "Apps Script v6 đã hỗ trợ Báo cáo Tuần 18 cột (cột Số lượt đã nhắc nhở tự đếm theo tick duyệt + 4 phương án: Nhắc nhở, Cảnh báo, Kỉ luật, Sa Thải)!"
+        message: "Apps Script v9 đã hỗ trợ Báo cáo Tuần 18 cột tách riêng 2 sheet Admin & CTV (tự tạo tab riêng, tự điền Thời gian cập nhật khi tick duyệt trên cả 2 sheet)!"
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -753,7 +753,14 @@ function onEdit(e) {
     var sheet = range.getSheet();
     if (!sheet) return;
     var sheetNameLower = sheet.getName().replace(/\\s+/g, " ").trim().toLowerCase();
-    var isTeamLeaderSheet = (sheetNameLower === TEAM_LEADER_SHEET_NAME_.toLowerCase() || sheetNameLower === "trưởng nhóm xử lý");
+    var isTeamLeaderSheet = (
+      sheetNameLower === TEAM_LEADER_SHEET_NAME_.toLowerCase() ||
+      sheetNameLower === CTV_PROCESSING_SHEET_NAME_.toLowerCase() ||
+      sheetNameLower === "trưởng nhóm xử lý" ||
+      sheetNameLower === "xử lý ctv" ||
+      sheetNameLower === "xử lý vi phạm ctv" ||
+      sheetNameLower.indexOf("xử lý vi phạm checkout") !== -1
+    );
     var isParentFeedbackSheet = (sheetNameLower === PARENT_FEEDBACK_SHEET_NAME_.toLowerCase());
     if (!isTeamLeaderSheet && !isParentFeedbackSheet) return;
 
@@ -862,10 +869,11 @@ function onEdit(e) {
 }
 
 // =============================================================================
-// HELPER XỬ LÝ SHEET "KD xử lý vi phạm CheckOut" (v8: Auto timestamp onEdit khi tick duyệt)
+// HELPER XỬ LÝ SHEET ADMIN & CTV (v9: Tách riêng 2 sheet Admin & CTV + onEdit timestamp)
 // =============================================================================
-var WEEKLY_SCHEMA_VERSION_ = 8;
-var TEAM_LEADER_SHEET_NAME_ = "KD xử lý vi phạm CheckOut";
+var WEEKLY_SCHEMA_VERSION_ = 9;
+var TEAM_LEADER_SHEET_NAME_ = "Xử lý vi phạm Checkout (Admin)";
+var CTV_PROCESSING_SHEET_NAME_ = "Xử lý vi phạm Checkout (CTV)";
 
 var WEEKLY_HEADERS_ = [
   "Mã hồ sơ",                       // 1  A
@@ -924,10 +932,21 @@ function findTeamLeaderProcessingSheet_(ss, preferredTitle) {
       return sheets[i];
     }
   }
-  for (var j = 0; j < sheets.length; j++) {
-    var nameLower = sheets[j].getName().trim().toLowerCase();
-    if (nameLower === TEAM_LEADER_SHEET_NAME_.toLowerCase() || nameLower === "trưởng nhóm xử lý") {
-      return sheets[j];
+  var isLegacyAdminTarget = (
+    !preferredTitle ||
+    targetTrimmed === "kd xử lý vi phạm checkout" ||
+    targetTrimmed === "trưởng nhóm xử lý"
+  );
+  if (isLegacyAdminTarget) {
+    for (var j = 0; j < sheets.length; j++) {
+      var nameLower = sheets[j].getName().trim().toLowerCase();
+      if (
+        nameLower === TEAM_LEADER_SHEET_NAME_.toLowerCase() ||
+        nameLower === "kd xử lý vi phạm checkout" ||
+        nameLower === "trưởng nhóm xử lý"
+      ) {
+        return sheets[j];
+      }
     }
   }
   return null;
@@ -1426,9 +1445,9 @@ function handleSyncWeeklyWarningReport_(ss, payload) {
   var lastRow = targetSheet.getLastRow();
   var legacyPrefix = weekCode + "__";
 
-  var firstDateRange = stripWeekTagFromDateRange_((sourceRows[0] && sourceRows[0].weekDateRange) || "");
-  var firstMonthLabel = String((sourceRows[0] && sourceRows[0].monthLabel) || "").trim();
-  var firstWeekOnly = String((sourceRows[0] && sourceRows[0].weekOnlyLabel) || "").trim();
+  var firstDateRange = stripWeekTagFromDateRange_((sourceRows[0] && sourceRows[0].weekDateRange) || payload.weekDateRange || "");
+  var firstMonthLabel = String((sourceRows[0] && sourceRows[0].monthLabel) || payload.monthLabel || "").trim();
+  var firstWeekOnly = String((sourceRows[0] && sourceRows[0].weekOnlyLabel) || payload.weekOnlyLabel || "").trim();
 
   var otherWeekRows = [];
   var thisWeekRows = [];
@@ -1655,7 +1674,7 @@ function handleUpdateWeeklyWarningRecord_(ss, payload) {
       success: false,
       weeklySupported: true,
       schemaVersion: WEEKLY_SCHEMA_VERSION_,
-      error: "Không tìm thấy sheet '" + TEAM_LEADER_SHEET_NAME_ + "' trên Google Sheet."
+      error: "Không tìm thấy sheet '" + sheetTitle + "' trên Google Sheet."
     })).setMimeType(ContentService.MimeType.JSON);
   }
 

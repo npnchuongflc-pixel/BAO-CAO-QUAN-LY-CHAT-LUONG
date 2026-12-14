@@ -14,8 +14,7 @@ import {
   MapPin,
   ChevronRight,
   Filter,
-  ExternalLink,
-  Image as ImageIcon
+  Image as ImageIcon,
 } from 'lucide-react';
 
 interface DefectiveCamerasReportTableProps {
@@ -38,29 +37,23 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
   onInspectionDateChange,
   onSelectCamera,
   onExportCSV,
-  onViewLocation
+  onViewLocation,
 }) => {
   const [filterCondition, setFilterCondition] = useState<'all' | 'lost' | 'unstable'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedSite, setSelectedSite] = useState<string>('all');
 
-  // Summary counts
   const totalDefective = defectiveList.length;
   const lostCount = defectiveList.filter((d) => d.currentStatus === 'Mất kết nối').length;
   const unstableCount = defectiveList.filter((d) => d.currentStatus === 'Chập chờn').length;
   const uniqueSites = Array.from(new Set(defectiveList.map((d) => d.site))).sort();
 
-  // Filtered rows
   const filteredRows = useMemo(() => {
     return defectiveList.filter((item) => {
-      // Condition filter
       if (filterCondition === 'lost' && item.currentStatus !== 'Mất kết nối') return false;
       if (filterCondition === 'unstable' && item.currentStatus !== 'Chập chờn') return false;
-
-      // Site filter
       if (selectedSite !== 'all' && item.site !== selectedSite) return false;
 
-      // Search term filter
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase().trim();
         const matchCam = item.camera.toLowerCase().includes(q);
@@ -89,52 +82,52 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
     { label: 'Hôm nay (22/09/2026)', date: '2026-09-22' },
     { label: 'Hôm qua (21/09/2026)', date: '2026-09-21' },
     { label: '20/09/2026', date: '2026-09-20' },
-    { label: '19/09/2026', date: '2026-09-19' }
+    { label: '19/09/2026', date: '2026-09-19' },
   ];
 
   return (
-    <section className="bg-white border-2 border-red-200 rounded-2xl shadow-sm overflow-hidden mb-8">
+    <section className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden">
       {/* Header & Quick Stats */}
-      <header className="p-4 sm:p-5 bg-gradient-to-r from-[#fff5f5] via-[#fffbfb] to-white border-b border-[#fee2e2]">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <header className="p-4 sm:p-5 bg-slate-50/70 border-b border-slate-200/80 space-y-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
           <div className="flex items-start sm:items-center gap-3">
-            <span className="p-2.5 rounded-xl bg-red-600 text-white shadow-xs flex items-center justify-center flex-shrink-0">
-              <AlertOctagon className="w-6 h-6" />
-            </span>
+            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 flex items-center justify-center shrink-0">
+              <AlertOctagon className="w-5 h-5" />
+            </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base sm:text-lg font-bold text-[#991b1b] m-0">
-                  Báo Cáo Thống Kê Camera Đang Hư
-                </h2>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800 border border-red-200">
-                  Ngày {formatDateVN(inspectionDate)}
+                <h4 className="text-sm sm:text-base font-bold text-[#1A3A5C] m-0">
+                  Báo Cáo Camera Đang Hư Theo Ngày
+                </h4>
+                <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                  {formatDateVN(inspectionDate)}
                 </span>
               </div>
-              <p className="text-xs text-[#7f1d1d] font-normal m-0 mt-1">
-                Chỉ lọc và hiển thị đúng các camera ghi nhận bị hư (Mất kết nối / Chập chờn) trong ngày{' '}
-                <b className="font-bold text-red-900">{formatDateVN(inspectionDate)}</b>
+              <p className="text-xs text-slate-500 m-0 mt-0.5">
+                Danh sách camera ghi nhận mất kết nối hoặc chập chờn trong ngày{' '}
+                <strong className="text-slate-700">{formatDateVN(inspectionDate)}</strong>
               </p>
             </div>
           </div>
 
-          {/* Date Picker & Quick Selectors */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-white border border-red-300 px-3 py-1.5 rounded-xl shadow-2xs">
-              <Calendar className="w-4 h-4 text-red-600" />
-              <span className="text-xs font-semibold text-[#1e293b]">Ngày kiểm tra:</span>
+            <div className="flex items-center gap-1.5 bg-white border border-slate-300 px-3 py-1.5 rounded-xl">
+              <Calendar className="w-3.5 h-3.5 text-[#1B5EA6]" />
+              <span className="text-xs font-semibold text-slate-600">Ngày kiểm tra:</span>
               <input
                 type="date"
                 value={inspectionDate}
                 onChange={(e) => e.target.value && onInspectionDateChange(e.target.value)}
                 min="2026-03-01"
                 max="2030-12-31"
-                className="text-xs font-bold text-red-700 bg-transparent outline-none cursor-pointer"
+                className="text-xs font-bold text-[#1A3A5C] bg-transparent outline-none cursor-pointer font-mono"
               />
             </div>
 
             <button
+              type="button"
               onClick={onExportCSV}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-2xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-[#1B5EA6] hover:bg-[#154b86] text-white transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Xuất CSV ({totalDefective} cam)</span>
@@ -142,9 +135,9 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
           </div>
         </div>
 
-        {/* Quick Date Switcher Buttons */}
-        <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-3 border-t border-[#fee2e2]/70">
-          <span className="text-[11px] font-semibold text-[#64748b] mr-1">Xem nhanh theo ngày:</span>
+        {/* Quick Date Switcher */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-slate-200/70">
+          <span className="text-[11px] font-semibold text-slate-500 mr-1">Xem nhanh:</span>
           {quickDates.map((q) => {
             const isActive = inspectionDate === q.date;
             return (
@@ -152,10 +145,10 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
                 key={q.date}
                 type="button"
                 onClick={() => onInspectionDateChange(q.date)}
-                className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition-all cursor-pointer ${
+                className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition-colors cursor-pointer ${
                   isActive
-                    ? 'bg-red-600 text-white shadow-xs'
-                    : 'bg-white text-[#475569] hover:bg-red-50 hover:text-red-700 border border-[#e2e8f0]'
+                    ? 'bg-[#1B5EA6] text-white'
+                    : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
                 }`}
               >
                 {q.label}
@@ -164,13 +157,13 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
           })}
         </div>
 
-        {/* Warning when selected date has no data */}
         {!hasRecords && (
-          <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-amber-900 text-xs">
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-amber-900 text-xs">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                Ngày <b>{formatDateVN(inspectionDate)}</b> chưa có dữ liệu kiểm tra trong hệ thống. Dữ liệu thực tế mới nhất hiện có đến ngày <b>{formatDateVN(latestDate)}</b>.
+                Ngày <strong>{formatDateVN(inspectionDate)}</strong> chưa có dữ liệu kiểm tra. Dữ liệu mới nhất hiện có đến ngày{' '}
+                <strong>{formatDateVN(latestDate)}</strong>.
               </span>
             </div>
             <button
@@ -178,91 +171,100 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
               onClick={() => onInspectionDateChange(latestDate)}
               className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors cursor-pointer self-start sm:self-auto whitespace-nowrap"
             >
-              Chuyển về ngày {formatDateVN(latestDate)}
+              Chuyển về {formatDateVN(latestDate)}
             </button>
           </div>
         )}
 
-        {/* 4 Summary Mini Stats for the selected date */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-3">
-          <div className="bg-white border border-[#fecaca] p-2.5 rounded-xl shadow-2xs">
-            <div className="text-[11px] font-semibold text-[#991b1b] flex items-center gap-1">
-              <AlertTriangle className="w-3 h-3 text-red-500" />
-              Tổng camera hư ngày {formatDateVN(inspectionDate)}
+        {/* 4 Summary Mini Stats */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-2xs">
+            <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+              <span>Tổng camera hư</span>
             </div>
-            <div className="text-xl font-black text-[#7f1d1d] mt-0.5">{totalDefective} camera</div>
+            <div className="text-xl font-extrabold text-[#1A3A5C] font-mono tabular-nums mt-1">
+              {totalDefective} <span className="text-xs font-normal text-slate-500">camera</span>
+            </div>
           </div>
 
-          <div className="bg-white border border-[#fecaca] p-2.5 rounded-xl shadow-2xs">
-            <div className="text-[11px] font-semibold text-[#b91c1c] flex items-center gap-1">
-              <ZapOff className="w-3 h-3 text-[#dc2626]" />
-              Mất kết nối hoàn toàn
+          <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-2xs">
+            <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+              <ZapOff className="w-3.5 h-3.5 text-rose-600" />
+              <span>Mất kết nối</span>
             </div>
-            <div className="text-xl font-black text-[#dc2626] mt-0.5">{lostCount} camera</div>
+            <div className="text-xl font-extrabold text-rose-700 font-mono tabular-nums mt-1">
+              {lostCount} <span className="text-xs font-normal text-slate-500">camera</span>
+            </div>
           </div>
 
-          <div className="bg-white border border-[#fed7aa] p-2.5 rounded-xl shadow-2xs">
-            <div className="text-[11px] font-semibold text-[#c2410c] flex items-center gap-1">
-              <Activity className="w-3 h-3 text-[#f97316]" />
-              Đang chập chờn tín hiệu
+          <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-2xs">
+            <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+              <Activity className="w-3.5 h-3.5 text-amber-600" />
+              <span>Đang chập chờn</span>
             </div>
-            <div className="text-xl font-black text-[#c2410c] mt-0.5">{unstableCount} camera</div>
+            <div className="text-xl font-extrabold text-amber-800 font-mono tabular-nums mt-1">
+              {unstableCount} <span className="text-xs font-normal text-slate-500">camera</span>
+            </div>
           </div>
 
-          <div className="bg-white border border-[#e2e8f0] p-2.5 rounded-xl shadow-2xs">
-            <div className="text-[11px] font-semibold text-[#475569] flex items-center gap-1">
-              <MapPin className="w-3 h-3 text-[#64748b]" />
-              Cơ sở bị ảnh hưởng
+          <div className="bg-white border border-slate-200 p-3 rounded-xl shadow-2xs">
+            <div className="text-[11px] font-semibold text-slate-600 flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-[#1B5EA6]" />
+              <span>Cơ sở ảnh hưởng</span>
             </div>
-            <div className="text-xl font-black text-[#1e293b] mt-0.5">{uniqueSites.length} cơ sở</div>
+            <div className="text-xl font-extrabold text-[#1A3A5C] font-mono tabular-nums mt-1">
+              {uniqueSites.length} <span className="text-xs font-normal text-slate-500">cơ sở</span>
+            </div>
           </div>
         </div>
       </header>
 
-      {/* Filter and Search Bar */}
-      <div className="p-3 bg-[#fffbfb] border-b border-[#fee2e2] flex flex-wrap items-center justify-between gap-2.5 text-xs">
+      {/* Toolbar */}
+      <div className="px-4 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Filter Status */}
-          <div className="inline-flex p-0.5 bg-white border border-[#fecaca] rounded-lg">
+          <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/80 gap-0.5">
             <button
+              type="button"
               onClick={() => setFilterCondition('all')}
-              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition-colors ${
                 filterCondition === 'all'
-                  ? 'bg-red-600 text-white'
-                  : 'text-[#64748b] hover:text-[#991b1b]'
+                  ? 'bg-white text-[#1B5EA6] font-bold shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Tất cả ({totalDefective})
             </button>
             <button
+              type="button"
               onClick={() => setFilterCondition('lost')}
-              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition-colors ${
                 filterCondition === 'lost'
-                  ? 'bg-red-600 text-white'
-                  : 'text-[#64748b] hover:text-[#991b1b]'
+                  ? 'bg-white text-rose-700 font-bold shadow-2xs'
+                  : 'text-slate-600 hover:text-rose-700'
               }`}
             >
               Mất kết nối ({lostCount})
             </button>
             <button
+              type="button"
               onClick={() => setFilterCondition('unstable')}
-              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition-colors ${
                 filterCondition === 'unstable'
-                  ? 'bg-[#ea580c] text-white'
-                  : 'text-[#64748b] hover:text-[#ea580c]'
+                  ? 'bg-white text-amber-800 font-bold shadow-2xs'
+                  : 'text-slate-600 hover:text-amber-800'
               }`}
             >
               Chập chờn ({unstableCount})
             </button>
           </div>
 
-          {/* Site Filter dropdown */}
-          <div className="flex items-center gap-1 bg-white border border-[#e2e8f0] px-2 py-1 rounded-lg">
-            <Filter className="w-3 h-3 text-[#64748b]" />
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 px-2.5 py-1.5 rounded-lg">
+            <Filter className="w-3 h-3 text-slate-500" />
             <select
               value={selectedSite}
               onChange={(e) => setSelectedSite(e.target.value)}
-              className="bg-transparent outline-none text-xs font-medium text-[#334155] cursor-pointer"
+              className="bg-transparent outline-none text-xs font-medium text-slate-700 cursor-pointer"
             >
               <option value="all">Tất cả cơ sở</option>
               {uniqueSites.map((s) => (
@@ -274,60 +276,61 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
           </div>
         </div>
 
-        {/* Search Input */}
         <div className="relative min-w-[200px]">
-          <Search className="w-3.5 h-3.5 text-[#94a3b8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             placeholder="Tìm mã camera, cơ sở..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full h-7 pl-8 pr-2.5 text-xs bg-white border border-[#fecaca] rounded-lg outline-none focus:border-red-500 font-medium"
+            className="w-full h-8 pl-8 pr-2.5 text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-[#1B5EA6] focus:bg-white font-medium"
           />
         </div>
       </div>
 
-      {/* Defective Cameras Table */}
+      {/* Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs border-collapse">
           <thead>
-            <tr className="bg-[#fff1f2] text-[#9f1239] border-b border-[#fecdd3] font-bold uppercase tracking-wider text-[11px]">
-              <th className="py-2.5 px-4">Mã Camera & Cơ Sở</th>
+            <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 font-bold uppercase tracking-wider text-[11px]">
+              <th className="py-2.5 px-4">Mã Camera &amp; Cơ Sở</th>
               <th className="py-2.5 px-4">Vị Trí Lắp Đặt</th>
               <th className="py-2.5 px-4">Tình Trạng Hiện Trạng</th>
               <th className="py-2.5 px-4">Lần Bị / Gần Nhất</th>
               <th className="py-2.5 px-4 text-right">Thao Tác</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[#fee2e2]/60">
+          <tbody className="divide-y divide-slate-100">
             {!hasRecords ? (
               <tr>
-                <td colSpan={5} className="py-12 text-center text-[#8290a5]">
+                <td colSpan={5} className="py-12 text-center text-slate-500">
                   <Clock className="w-8 h-8 mx-auto text-amber-500 mb-2" />
-                  <p className="font-bold text-sm text-[#1e293b] mb-1">
+                  <p className="font-bold text-sm text-slate-800 mb-1">
                     Chưa có dữ liệu kiểm tra ngày {formatDateVN(inspectionDate)}
                   </p>
-                  <p className="text-xs text-[#64748b] max-w-md mx-auto mb-3">
-                    Hệ thống chưa ghi nhận lượt kiểm tra camera cho ngày này. Dữ liệu thực tế mới nhất hiện có trong hệ thống là ngày {formatDateVN(latestDate)}.
+                  <p className="text-xs text-slate-500 max-w-md mx-auto mb-3">
+                    Dữ liệu thực tế mới nhất hiện có đến ngày {formatDateVN(latestDate)}.
                   </p>
                   <button
                     type="button"
                     onClick={() => onInspectionDateChange(latestDate)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all cursor-pointer shadow-xs"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1B5EA6] hover:bg-[#154b86] text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
                     <Calendar className="w-3.5 h-3.5" />
-                    <span>Xem ngày {formatDateVN(latestDate)} (ngày mới nhất có dữ liệu)</span>
+                    <span>Xem ngày {formatDateVN(latestDate)}</span>
                   </button>
                 </td>
               </tr>
             ) : filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-10 text-center text-[#8290a5]">
+                <td colSpan={5} className="py-10 text-center text-slate-500">
                   <CheckCircle2 className="w-7 h-7 mx-auto text-emerald-500 mb-1.5" />
-                  <p className="font-bold text-xs text-[#1e293b] mb-0.5">
+                  <p className="font-bold text-xs text-slate-800 mb-0.5">
                     Không có camera nào bị hư trong ngày {formatDateVN(inspectionDate)}
                   </p>
-                  <p className="text-xs text-[#64748b]">Tất cả camera đều hoạt động bình thường theo các bộ lọc đang chọn.</p>
+                  <p className="text-xs text-slate-500">
+                    Tất cả camera đều hoạt động bình thường theo bộ lọc đang chọn.
+                  </p>
                 </td>
               </tr>
             ) : (
@@ -338,22 +341,17 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
                   <tr
                     key={item.camera}
                     onClick={() => handleRowClick(item.camera)}
-                    className="hover:bg-[#fff9f9] transition-colors cursor-pointer group"
+                    className="hover:bg-slate-50/90 transition-colors cursor-pointer group"
                   >
-                    {/* Camera Code & Site */}
                     <td className="py-3 px-4 whitespace-nowrap">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-xs text-[#14213d] bg-white px-2 py-0.5 rounded border border-[#e2e8f0] group-hover:border-red-400">
+                        <span className="font-mono font-bold text-xs text-[#1A3A5C] bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                           {item.camera}
                         </span>
-                        <div>
-                          <b className="text-xs text-[#1e293b] block">{item.site}</b>
-                          <span className="text-[10px] text-[#64748b]">Cơ sở CVSG</span>
-                        </div>
+                        <span className="font-semibold text-xs text-slate-800">{item.site}</span>
                       </div>
                     </td>
 
-                    {/* Location Link (Link mô tả vị trí) */}
                     <td className="py-3 px-4 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                       {item.locationLink ? (
                         <button
@@ -363,59 +361,48 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
                               onViewLocation({
                                 camera: item.camera,
                                 site: item.site,
-                                url: item.locationLink!
+                                url: item.locationLink!,
                               });
                             } else {
                               window.open(item.locationLink, '_blank', 'noopener,noreferrer');
                             }
                           }}
-                          title="Bấm để xem trực tiếp ảnh vị trí lắp đặt camera trên web"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white border border-blue-200 transition-all shadow-2xs group/link cursor-pointer"
+                          title="Bấm để xem trực tiếp ảnh vị trí lắp đặt camera"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-sky-50 text-[#1B5EA6] hover:bg-[#1B5EA6] hover:text-white border border-sky-200 transition-colors cursor-pointer"
                         >
-                          <ImageIcon className="w-3.5 h-3.5 text-blue-500 group-hover/link:text-white flex-shrink-0" />
+                          <ImageIcon className="w-3.5 h-3.5 shrink-0" />
                           <span>Xem vị trí</span>
-                          <span className="w-1.5 h-1.5 rounded-full bg-blue-500 group-hover/link:bg-white flex-shrink-0" />
                         </button>
                       ) : (
-                        <span className="text-[11px] text-[#94a3b8] italic">
-                          Chưa có link
-                        </span>
+                        <span className="text-[11px] text-slate-400">Chưa có link</span>
                       )}
                     </td>
 
-                    {/* Current Condition */}
                     <td className="py-3 px-4 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-bold text-[11px] ${
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-md font-semibold text-[11px] border ${
                           isLost
-                            ? 'bg-red-100 text-red-800 border border-red-200'
-                            : 'bg-amber-100 text-amber-900 border border-amber-200'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isLost ? 'bg-red-600 animate-ping' : 'bg-amber-500'
-                          }`}
-                        />
                         {item.currentStatus}
                       </span>
                     </td>
 
-                    {/* Stats & Latest Date */}
                     <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="font-bold text-xs text-red-700">
+                      <div className="font-bold text-xs text-rose-700 font-mono tabular-nums">
                         {item.totalIncidents} lần tái diễn
                       </div>
-                      <div className="text-[10px] text-[#64748b]">
-                        Gần nhất: <b className="text-[#334155]">{item.latestIssueDate}</b>
+                      <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                        Gần nhất: <strong className="text-slate-700">{item.latestIssueDate}</strong>
                       </div>
                     </td>
 
-                    {/* Action */}
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
                         type="button"
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-red-600 hover:text-white hover:bg-red-600 rounded transition-colors cursor-pointer border border-red-200"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#1B5EA6] hover:bg-sky-50 rounded-lg transition-colors cursor-pointer border border-sky-200"
                       >
                         <span>Chi tiết</span>
                         <ChevronRight className="w-3 h-3" />
@@ -430,15 +417,15 @@ export const DefectiveCamerasReportTable: React.FC<DefectiveCamerasReportTablePr
       </div>
 
       {/* Footer */}
-      <footer className="p-3 px-4 bg-[#fff8f8] border-t border-[#fee2e2] flex items-center justify-between text-xs text-[#7f1d1d]">
+      <footer className="px-4 py-3 bg-slate-50/70 border-t border-slate-200/80 flex items-center justify-between text-xs text-slate-600">
         <div className="flex items-center gap-1.5">
-          <Clock className="w-3.5 h-3.5 text-red-500" />
+          <Clock className="w-3.5 h-3.5 text-slate-400" />
           <span>
-            Thời gian kiểm tra hiện trạng: <b>{formatDateVN(inspectionDate)}</b>
+            Ngày kiểm tra hiện trạng: <strong className="text-slate-800">{formatDateVN(inspectionDate)}</strong>
           </span>
         </div>
-        <div className="font-semibold text-red-700">
-          Hiển thị <b>{filteredRows.length}</b> / <b>{totalDefective}</b> camera hư trong ngày
+        <div className="font-mono font-semibold text-slate-700 tabular-nums">
+          Hiển thị <strong>{filteredRows.length}</strong> / <strong>{totalDefective}</strong> camera hư
         </div>
       </footer>
     </section>

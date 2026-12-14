@@ -385,8 +385,8 @@ export const CameraPart1Overview: React.FC<CameraPart1OverviewProps> = ({
       {/* Row 1: 6 KPI Cards Grid (3 cột x 2 hàng) - Mỗi thẻ hiển thị Ngày / Tuần này / Tháng */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* KPI 1: Tổng ca & lượt giám sát */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div className="bg-slate-50/70 rounded-xl border border-slate-200/80 p-4 flex flex-col justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
             <p className="text-xs font-bold text-slate-700 uppercase tracking-wider truncate">
               1. Tổng ca giám sát
             </p>
@@ -415,8 +415,8 @@ export const CameraPart1Overview: React.FC<CameraPart1OverviewProps> = ({
         </div>
 
         {/* KPI 2: Tỷ lệ đạt chuẩn */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div className="bg-slate-50/70 rounded-xl border border-slate-200/80 p-4 flex flex-col justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
             <p className="text-xs font-bold text-slate-700 uppercase tracking-wider truncate">
               2. Tỷ lệ đạt chuẩn
             </p>
@@ -448,14 +448,14 @@ export const CameraPart1Overview: React.FC<CameraPart1OverviewProps> = ({
         <button
           type="button"
           onClick={() => onFilterChange({ onlyViolations: !filters.onlyViolations })}
-          className={`text-left bg-white rounded-xl border p-4 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer ${
+          className={`text-left rounded-xl border p-4 flex flex-col justify-between gap-2.5 shadow-2xs transition-colors cursor-pointer ${
             filters.onlyViolations
-              ? 'border-rose-500 bg-rose-50/30'
-              : 'border-slate-200 hover:border-rose-300'
+              ? 'border-rose-400 bg-rose-50/50'
+              : 'bg-slate-50/70 border-slate-200/80 hover:border-rose-300 hover:bg-rose-50/30'
           }`}
           title="Bấm để lọc nhanh chỉ các lượt có vi phạm"
         >
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
             <p className="text-xs font-bold text-slate-700 uppercase tracking-wider truncate">
               3. Tỷ lệ lượt vi phạm
             </p>
@@ -488,8 +488,8 @@ export const CameraPart1Overview: React.FC<CameraPart1OverviewProps> = ({
         </button>
 
         {/* KPI 4: Chuyên cần học viên */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div className="bg-slate-50/70 rounded-xl border border-slate-200/80 p-4 flex flex-col justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
             <p className="text-xs font-bold text-slate-700 uppercase tracking-wider truncate">
               4. Chuyên cần học viên
             </p>
@@ -518,8 +518,8 @@ export const CameraPart1Overview: React.FC<CameraPart1OverviewProps> = ({
         </div>
 
         {/* KPI 5: Độ phủ giám sát */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div className="bg-slate-50/70 rounded-xl border border-slate-200/80 p-4 flex flex-col justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
             <p className="text-xs font-bold text-slate-700 uppercase tracking-wider truncate">
               5. Độ phủ giám sát
             </p>
@@ -548,8 +548,8 @@ export const CameraPart1Overview: React.FC<CameraPart1OverviewProps> = ({
         </div>
 
         {/* KPI 6: Tiến độ xử lý vi phạm */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div className="bg-slate-50/70 rounded-xl border border-slate-200/80 p-4 flex flex-col justify-between gap-2.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
             <p className="text-xs font-bold text-slate-700 uppercase tracking-wider truncate">
               6. Tiến độ xử lý vi phạm
             </p>

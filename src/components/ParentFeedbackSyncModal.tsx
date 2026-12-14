@@ -81,7 +81,7 @@ export const ParentFeedbackSyncModal: React.FC<ParentFeedbackSyncModalProps> = (
   const [scriptUrlDraft, setScriptUrlDraft] = useState(config.appsScriptUrl || '');
   const [savingConfig, setSavingConfig] = useState(false);
 
-  const hasAutoTriggeredOnOpenRef = useRef(false);
+  const checkSeqRef = useRef(0);
 
   useEffect(() => {
     setSheetIdDraft(config.spreadsheetId || PARENT_FEEDBACK_SPREADSHEET_ID);
@@ -189,7 +189,8 @@ export const ParentFeedbackSyncModal: React.FC<ParentFeedbackSyncModalProps> = (
     }
   };
 
-  const runLiveCheck = async (allowAutoCreate = false) => {
+  const runLiveCheck = async () => {
+    const reqId = ++checkSeqRef.current;
     setIsChecking(true);
     setErrorMsg('');
     setSyncResult(null);
@@ -202,47 +203,36 @@ export const ParentFeedbackSyncModal: React.FC<ParentFeedbackSyncModalProps> = (
 
       const cleanId = extractSpreadsheetIdFromInput(sheetIdDraft || config.spreadsheetId);
       const res = await checkExistingParentFeedbackReport(periodCode, periodLabel, cleanId);
+      if (reqId !== checkSeqRef.current) return;
+
       if (res.error) {
-        if (allowAutoCreate && sourceRows.length > 0) {
-          setIsChecking(false);
-          await handleExecuteSync('create', false);
-          return;
-        }
         setErrorMsg(res.error);
         return;
       }
       if (res.result) {
         setCheckResult(res.result);
-        // Behavior matching Phần 2: if this period doesn't exist yet on Google Sheet, immediately create it!
-        if (allowAutoCreate && !res.result.periodExists && sourceRows.length > 0) {
-          setIsChecking(false);
-          await handleExecuteSync('create', false);
-          return;
-        }
       }
     } catch (err: any) {
-      if (allowAutoCreate && sourceRows.length > 0) {
-        setIsChecking(false);
-        await handleExecuteSync('create', false);
-        return;
-      }
+      if (reqId !== checkSeqRef.current) return;
       setErrorMsg(err?.message || 'Không thể kiểm tra trạng thái Google Sheet.');
     } finally {
-      setIsChecking(false);
+      if (reqId === checkSeqRef.current) {
+        setIsChecking(false);
+      }
     }
   };
 
   useEffect(() => {
+    checkSeqRef.current += 1;
     if (!isOpen) {
-      hasAutoTriggeredOnOpenRef.current = false;
+      setIsChecking(false);
       return;
     }
     setSyncResult(null);
+    setCheckResult(null);
     setErrorMsg('');
     setNeedsScriptUpdate(false);
-    const shouldAutoCreate = !hasAutoTriggeredOnOpenRef.current;
-    hasAutoTriggeredOnOpenRef.current = true;
-    void runLiveCheck(shouldAutoCreate);
+    void runLiveCheck();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, periodCode]);
 
@@ -277,10 +267,8 @@ export const ParentFeedbackSyncModal: React.FC<ParentFeedbackSyncModalProps> = (
       }
       if (retrySyncMode) {
         await handleExecuteSync(retrySyncMode, false, updated);
-      } else if (sourceRows.length > 0 && !syncResult?.success) {
-        await handleExecuteSync(checkResult?.periodExists ? 'update' : 'create', false, updated);
       } else {
-        await runLiveCheck(false);
+        await runLiveCheck();
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Không thể lưu cấu hình Google Sheet / Apps Script.');

@@ -5,17 +5,25 @@ import {
   ChevronRight,
   Crown,
   Eye,
+  FileSpreadsheet,
   Palette,
   Search,
   Users,
 } from 'lucide-react';
-import { TeachingAuditItem, TeachingFilterState } from '../../types';
+import {
+  TeachingAuditItem,
+  TeachingFilterState,
+  TeachingViolationResolutionRecord,
+} from '../../types';
 import { getWeekOfMonthFromDate } from '../../services/teachingSheetService';
+import { TeacherViolationSyncModal } from './TeacherViolationSyncModal';
 
 interface CameraPart2AlertsProps {
   filteredData: TeachingAuditItem[];
   filters: TeachingFilterState;
+  resolutions: Map<string, TeachingViolationResolutionRecord>;
   currentDateLabel: string;
+  currentMonthKey: string;
   onSelectTeacherModal: (teacherName: string) => void;
   onFilterChange: (updates: Partial<TeachingFilterState>) => void;
 }
@@ -26,7 +34,9 @@ type WeekFilter = 'all' | '1' | '2' | '3' | '4';
 export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
   filteredData,
   filters,
+  resolutions,
   currentDateLabel,
+  currentMonthKey,
   onSelectTeacherModal,
   onFilterChange,
 }) => {
@@ -37,6 +47,7 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
   const [page, setPage] = useState(1);
   const [drawPage, setDrawPage] = useState(1);
   const [chessPage, setChessPage] = useState(1);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const pageSize = 12;
   const splitPageSize = 10;
 
@@ -523,22 +534,38 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
             )}
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                resetAllPages();
-              }}
-              placeholder={
-                alertMode === 'teacher'
-                  ? 'Tìm tên giáo viên, lỗi...'
-                  : 'Tìm tên cơ sở, nhóm lỗi...'
-              }
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1B5EA6]"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            <div className="relative flex-1 sm:flex-none sm:w-60">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  resetAllPages();
+                }}
+                placeholder={
+                  alertMode === 'teacher'
+                    ? 'Tìm tên giáo viên, lỗi...'
+                    : 'Tìm tên cơ sở, nhóm lỗi...'
+                }
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#1B5EA6]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSyncModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Đồng bộ vi phạm giáo viên sang 2 tab Xử lý vi phạm GV cờ & GV vẽ"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isSingleMonthMode && weekFilter !== 'all'
+                  ? `Đồng bộ Google Sheet (Tuần ${weekFilter})`
+                  : 'Đồng bộ Google Sheet'}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -828,6 +855,16 @@ export const CameraPart2Alerts: React.FC<CameraPart2AlertsProps> = ({
           </>
         )}
       </div>
+
+      <TeacherViolationSyncModal
+        isOpen={syncModalOpen}
+        onClose={() => setSyncModalOpen(false)}
+        baseItems={filteredData}
+        filters={filters}
+        initialWeekFilter={weekFilter}
+        currentMonthKey={currentMonthKey}
+        resolutions={resolutions}
+      />
     </section>
   );
 };

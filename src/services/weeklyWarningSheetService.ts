@@ -1,4 +1,10 @@
 import { FacilityDayStatusRecord } from '../components/facility/FacilityDayInspectionModal';
+import {
+  AdminOffScheduleItem,
+  FacilityDutyRole,
+  getFacilityDutyForWeekday,
+  loadAdminOffSchedule,
+} from '../components/facility/AdminOffScheduleModal';
 import { OFFICIAL_FACILITIES, normalizeFacilityName } from '../utils/facilityUtils';
 import { clearCachedToken, getAccessToken, getCurrentUserProfile } from './workspaceAuth';
 
@@ -18,7 +24,26 @@ export type WeeklyTrackingStatus =
   | 'Đã đóng'
   | 'Không còn cảnh báo sau cập nhật';
 
-export const TEAM_LEADER_SHEET_NAME = 'KD xử lý vi phạm CheckOut';
+export const TEAM_LEADER_SHEET_NAME = 'Xử lý vi phạm Checkout (Admin)';
+export const CTV_PROCESSING_SHEET_NAME = 'Xử lý vi phạm Checkout (CTV)';
+
+function normalizeConfiguredAdminSheetName(raw?: string): string {
+  const clean = (raw || '').trim();
+  const lower = clean.toLowerCase();
+  if (!clean || lower === 'kd xử lý vi phạm checkout' || lower === 'trưởng nhóm xử lý') {
+    return TEAM_LEADER_SHEET_NAME;
+  }
+  return clean;
+}
+
+function normalizeConfiguredCtvSheetName(raw?: string): string {
+  const clean = (raw || '').trim();
+  const lower = clean.toLowerCase();
+  if (!clean || lower === 'ctv xử lý vi phạm checkout') {
+    return CTV_PROCESSING_SHEET_NAME;
+  }
+  return clean;
+}
 
 export const WEEKLY_SHEET_HEADERS = [
   'Mã hồ sơ',
@@ -86,6 +111,11 @@ export interface WeeklyTrackingSheetConfig {
   spreadsheetUrl: string;
   spreadsheetTitle: string;
   appsScriptUrl?: string;
+  adminSheetName?: string;
+  ctvSpreadsheetId?: string;
+  ctvSpreadsheetUrl?: string;
+  ctvSheetName?: string;
+  ctvAppsScriptUrl?: string;
   teamLeadersByFacility: Record<string, string>;
   weekSyncHistory: Record<string, { syncedAt: string; sheetId?: number; sheetTitle?: string }>;
 }
@@ -106,6 +136,7 @@ export interface WeeklySheetSyncResult {
   success: boolean;
   needAuth?: boolean;
   needsScriptUpdate?: boolean;
+  role?: FacilityDutyRole;
   mode: 'create' | 'update';
   spreadsheetId: string;
   spreadsheetUrl: string;
@@ -123,6 +154,7 @@ export interface WeeklySheetSyncResult {
 
 export interface WeeklySheetTrackingRecord {
   recordCode: string;
+  dutyRole?: FacilityDutyRole;
   weekCode: string;
   weekLabel: string;
   weekOnlyLabel?: string;
@@ -295,9 +327,17 @@ export function extractWeeklySourceRowsFromPart2(
   const weekLabel = `${weekDateRange} (${weekOnlyLabel})`;
 
   return rows
-    .filter(r => r.selectedWeekMissingImages > 0 || r.selectedWeekNoCheckoutDays > 0)
     .map(r => {
       const normalizedFacility = normalizeFacilityName(r.coSo) || r.coSo;
+      const inWeekViolations = r.selectedWeekDays.filter(
+        d =>
+          d.iso >= selectedWeek.startIso &&
+          d.iso <= selectedWeek.endIso &&
+          (d.status === 'no_checkout' || d.status === 'incomplete'),
+      );
+      if (inWeekViolations.length === 0) return null;
+      const noCheckoutDays = inWeekViolations.filter(d => d.status === 'no_checkout').length;
+      const missingImages = inWeekViolations.reduce((s, d) => s + (Number(d.missingCount) || 0), 0);
       return {
         recordCode: buildRecordCode(
           selectedWeek.startIso,
@@ -319,13 +359,123 @@ export function extractWeeklySourceRowsFromPart2(
         startIso: selectedWeek.startIso,
         endIso: selectedWeek.endIso,
         coSo: normalizedFacility,
-        noCheckoutDays: r.selectedWeekNoCheckoutDays,
-        missingImages: r.selectedWeekMissingImages,
-        violationDetails: formatViolatingDaysDetail(r.selectedWeekDays) || 'Thiếu dữ liệu trong tuần',
+        noCheckoutDays,
+        missingImages,
+        violationDetails: formatViolatingDaysDetail(inWeekViolations) || 'Thiếu dữ liệu trong tuần',
         cutoffDate: cutoffDisplay,
         teamLeader: (teamLeadersByFacility[normalizedFacility] || '').trim(),
       };
+    })
+    .filter((item): item is WeeklySourceRowRecord => item !== null);
+}
+
+/**
+ * Tách các ngày vi phạm trong tuần từ Phần 2 thành 2 danh sách riêng dựa theo lịch nghỉ Admin:
+ * - Ngày Admin trực -> đồng bộ về Sheet Admin
+ * - Ngày Admin nghỉ (CTV trực) -> đồng bộ về Sheet xử lý CTV
+ */
+export function extractWeeklySourceRowsByRoleFromPart2(
+  rows: Part2WarningRowInput[],
+  selectedWeek: SelectedWeekMeta,
+  cutoffDisplay: string,
+  teamLeadersByFacility: Record<string, string> = {},
+  adminSchedule?: AdminOffScheduleItem[],
+): { adminRows: WeeklySourceRowRecord[]; ctvRows: WeeklySourceRowRecord[] } {
+  const schedule = adminSchedule && adminSchedule.length > 0 ? adminSchedule : loadAdminOffSchedule();
+  const weekCode = buildWeekCode(selectedWeek.startIso, selectedWeek.endIso);
+  const weekDateRange = buildWeekDateRange(selectedWeek.startIso, selectedWeek.endIso);
+  const monthLabel = buildMonthLabelFromIso(selectedWeek.startIso);
+  const weekOnlyLabel = `Tuần ${selectedWeek.weekNumber}`;
+  const weekLabel = `${weekDateRange} (${weekOnlyLabel})`;
+
+  const adminRows: WeeklySourceRowRecord[] = [];
+  const ctvRows: WeeklySourceRowRecord[] = [];
+
+  rows.forEach(r => {
+    const normalizedFacility = normalizeFacilityName(r.coSo) || r.coSo;
+    const violatingDays = r.selectedWeekDays.filter(
+      d =>
+        d.iso >= selectedWeek.startIso &&
+        d.iso <= selectedWeek.endIso &&
+        (d.status === 'no_checkout' || d.status === 'incomplete'),
+    );
+    if (violatingDays.length === 0) return;
+
+    const adminDays: FacilityDayStatusRecord[] = [];
+    const ctvDays: FacilityDayStatusRecord[] = [];
+
+    violatingDays.forEach(d => {
+      const resolvedRole: FacilityDutyRole =
+        d.dutyRole || getFacilityDutyForWeekday(normalizedFacility, d.weekdayLabel, schedule).role;
+      if (resolvedRole === 'CTV') {
+        ctvDays.push(d);
+      } else {
+        adminDays.push(d);
+      }
     });
+
+    const buildRoleRow = (
+      roleDays: FacilityDayStatusRecord[],
+      role: FacilityDutyRole,
+    ): WeeklySourceRowRecord => {
+      const noCheckoutDays = roleDays.filter(d => d.status === 'no_checkout').length;
+      const missingImages = roleDays.reduce((sum, d) => sum + (Number(d.missingCount) || 0), 0);
+      const dutyAdminFallback =
+        role === 'CTV'
+          ? 'CTV trực'
+          : roleDays.find(d => d.dutyAdminName)?.dutyAdminName ||
+            getFacilityDutyForWeekday(normalizedFacility, roleDays[0]?.weekdayLabel || '', schedule)
+              .adminName;
+
+      return {
+        recordCode: buildRecordCode(
+          selectedWeek.startIso,
+          selectedWeek.endIso,
+          normalizedFacility,
+          selectedWeek.weekNumber,
+        ),
+        legacyRecordCode: buildLegacyRecordCode(
+          selectedWeek.startIso,
+          selectedWeek.endIso,
+          normalizedFacility,
+        ),
+        weekCode,
+        weekNumber: selectedWeek.weekNumber,
+        weekOnlyLabel,
+        weekLabel,
+        weekDateRange,
+        monthLabel,
+        startIso: selectedWeek.startIso,
+        endIso: selectedWeek.endIso,
+        coSo: normalizedFacility,
+        noCheckoutDays,
+        missingImages,
+        violationDetails: formatViolatingDaysDetail(roleDays) || 'Thiếu dữ liệu trong tuần',
+        cutoffDate: cutoffDisplay,
+        teamLeader: (teamLeadersByFacility[normalizedFacility] || dutyAdminFallback || '').trim(),
+      };
+    };
+
+    if (adminDays.length > 0) {
+      adminRows.push(buildRoleRow(adminDays, 'Admin'));
+    }
+    if (ctvDays.length > 0) {
+      ctvRows.push(buildRoleRow(ctvDays, 'CTV'));
+    }
+  });
+
+  return { adminRows, ctvRows };
+}
+
+export function isCtvSheetTitle(sheetTitle: string, configuredCtvSheetName?: string): boolean {
+  const lower = (sheetTitle || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!lower) return false;
+  const target = (configuredCtvSheetName || CTV_PROCESSING_SHEET_NAME)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (lower === target) return true;
+  return lower.includes('ctv');
 }
 
 // ============================================================================
@@ -337,6 +487,11 @@ export function getLocalWeeklySheetConfig(): WeeklyTrackingSheetConfig {
     spreadsheetUrl: DEFAULT_WEEKLY_SPREADSHEET_URL,
     spreadsheetTitle: MASTER_WEEKLY_SHEET_TITLE,
     appsScriptUrl: '',
+    adminSheetName: TEAM_LEADER_SHEET_NAME,
+    ctvSpreadsheetId: '',
+    ctvSpreadsheetUrl: '',
+    ctvSheetName: CTV_PROCESSING_SHEET_NAME,
+    ctvAppsScriptUrl: '',
     teamLeadersByFacility: {},
     weekSyncHistory: {},
   };
@@ -345,12 +500,18 @@ export function getLocalWeeklySheetConfig(): WeeklyTrackingSheetConfig {
     if (!raw) return empty;
     const parsed = JSON.parse(raw);
     const sid = (parsed?.spreadsheetId || '').trim() || DEFAULT_WEEKLY_SPREADSHEET_ID;
+    const ctvSid = (parsed?.ctvSpreadsheetId || '').trim();
     return {
       ...empty,
       ...parsed,
       spreadsheetId: sid,
       spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${sid}/edit`,
       appsScriptUrl: parsed?.appsScriptUrl || '',
+      adminSheetName: normalizeConfiguredAdminSheetName(parsed?.adminSheetName),
+      ctvSpreadsheetId: ctvSid,
+      ctvSpreadsheetUrl: ctvSid ? `https://docs.google.com/spreadsheets/d/${ctvSid}/edit` : '',
+      ctvSheetName: normalizeConfiguredCtvSheetName(parsed?.ctvSheetName),
+      ctvAppsScriptUrl: parsed?.ctvAppsScriptUrl || '',
       teamLeadersByFacility: parsed?.teamLeadersByFacility || {},
       weekSyncHistory: parsed?.weekSyncHistory || {},
     };
@@ -373,11 +534,17 @@ export async function loadWeeklySheetConfig(): Promise<WeeklyTrackingSheetConfig
       const json = await resp.json();
       if (json?.success && json.config) {
         const sid = (json.config.spreadsheetId || local.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID).trim();
+        const ctvSid = (json.config.ctvSpreadsheetId ?? local.ctvSpreadsheetId ?? '').trim();
         const merged: WeeklyTrackingSheetConfig = {
           spreadsheetId: sid,
           spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${sid}/edit`,
           spreadsheetTitle: json.config.spreadsheetTitle || MASTER_WEEKLY_SHEET_TITLE,
           appsScriptUrl: json.config.appsScriptUrl || local.appsScriptUrl || '',
+          adminSheetName: normalizeConfiguredAdminSheetName(json.config.adminSheetName || local.adminSheetName),
+          ctvSpreadsheetId: ctvSid,
+          ctvSpreadsheetUrl: ctvSid ? `https://docs.google.com/spreadsheets/d/${ctvSid}/edit` : '',
+          ctvSheetName: normalizeConfiguredCtvSheetName(json.config.ctvSheetName || local.ctvSheetName),
+          ctvAppsScriptUrl: json.config.ctvAppsScriptUrl ?? local.ctvAppsScriptUrl ?? '',
           teamLeadersByFacility: {
             ...local.teamLeadersByFacility,
             ...(json.config.teamLeadersByFacility || {}),
@@ -403,6 +570,10 @@ export async function saveWeeklySheetConfig(
     patch.spreadsheetId !== undefined
       ? patch.spreadsheetId.trim() || DEFAULT_WEEKLY_SPREADSHEET_ID
       : current.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID;
+  const nextCtvSid =
+    patch.ctvSpreadsheetId !== undefined
+      ? patch.ctvSpreadsheetId.trim()
+      : (current.ctvSpreadsheetId || '').trim();
 
   const next: WeeklyTrackingSheetConfig = {
     spreadsheetId: nextSid,
@@ -412,6 +583,20 @@ export async function saveWeeklySheetConfig(
         : `https://docs.google.com/spreadsheets/d/${nextSid}/edit`,
     spreadsheetTitle: patch.spreadsheetTitle || current.spreadsheetTitle || MASTER_WEEKLY_SHEET_TITLE,
     appsScriptUrl: patch.appsScriptUrl !== undefined ? patch.appsScriptUrl.trim() : current.appsScriptUrl || '',
+    adminSheetName:
+      patch.adminSheetName !== undefined
+        ? normalizeConfiguredAdminSheetName(patch.adminSheetName)
+        : normalizeConfiguredAdminSheetName(current.adminSheetName),
+    ctvSpreadsheetId: nextCtvSid,
+    ctvSpreadsheetUrl: nextCtvSid ? `https://docs.google.com/spreadsheets/d/${nextCtvSid}/edit` : '',
+    ctvSheetName:
+      patch.ctvSheetName !== undefined
+        ? normalizeConfiguredCtvSheetName(patch.ctvSheetName)
+        : normalizeConfiguredCtvSheetName(current.ctvSheetName),
+    ctvAppsScriptUrl:
+      patch.ctvAppsScriptUrl !== undefined
+        ? patch.ctvAppsScriptUrl.trim()
+        : current.ctvAppsScriptUrl || '',
     teamLeadersByFacility: patch.teamLeadersByFacility ?? current.teamLeadersByFacility,
     weekSyncHistory: {
       ...current.weekSyncHistory,
@@ -1255,21 +1440,40 @@ async function migrateWeeklyOAuthSheetIfNeeded(
   return true;
 }
 
-function findTeamLeaderTab(sheets: SheetTabInfo[]): SheetTabInfo | undefined {
-  const targetLower = TEAM_LEADER_SHEET_NAME.trim().toLowerCase();
-  return (
-    sheets.find(s => s.title.trim().toLowerCase() === targetLower) ||
-    sheets.find(s => s.title.trim().toLowerCase() === 'trưởng nhóm xử lý')
-  );
+function findTeamLeaderTab(
+  sheets: SheetTabInfo[],
+  preferredTitle?: string,
+): SheetTabInfo | undefined {
+  const targetTitle = (preferredTitle || TEAM_LEADER_SHEET_NAME).trim();
+  const targetLower = targetTitle.toLowerCase();
+  const exact = sheets.find(s => s.title.trim().toLowerCase() === targetLower);
+  if (exact) return exact;
+
+  const isLegacyAdmin =
+    !preferredTitle ||
+    targetLower === 'kd xử lý vi phạm checkout' ||
+    targetLower === 'trưởng nhóm xử lý';
+  if (isLegacyAdmin) {
+    return (
+      sheets.find(s => s.title.trim().toLowerCase() === TEAM_LEADER_SHEET_NAME.trim().toLowerCase()) ||
+      sheets.find(s => s.title.trim().toLowerCase() === 'kd xử lý vi phạm checkout') ||
+      sheets.find(s => s.title.trim().toLowerCase() === 'trưởng nhóm xử lý')
+    );
+  }
+  return undefined;
 }
 
 function findMatchingWeekTab(
   sheets: SheetTabInfo[],
   startIso: string,
   endIso: string,
+  preferredTitle?: string,
 ): SheetTabInfo | undefined {
-  const teamTab = findTeamLeaderTab(sheets);
+  const teamTab = findTeamLeaderTab(sheets, preferredTitle);
   if (teamTab) return teamTab;
+  if (preferredTitle && preferredTitle.trim().toLowerCase() !== TEAM_LEADER_SHEET_NAME.trim().toLowerCase()) {
+    return undefined;
+  }
   const weekCode = buildWeekCode(startIso, endIso);
   const expectedTitle = buildWeekTabTitle(startIso, endIso);
   return (
@@ -1454,6 +1658,7 @@ function parseRowToTrackingRecord(
 
   return {
     recordCode,
+    dutyRole: isCtvSheetTitle(sheetTitle) ? 'CTV' : 'Admin',
     weekCode,
     weekLabel,
     weekOnlyLabel,
@@ -1488,23 +1693,38 @@ function parseRowToTrackingRecord(
 // ============================================================================
 
 /**
- * Kiểm tra trước khi ghi xem tuần tương ứng (startIso, endIso) đã có báo cáo trong file cố định chưa.
+ * Kiểm tra trước khi ghi xem tuần tương ứng (startIso, endIso) đã có báo cáo trong sheet chỉ định chưa.
  * Ưu tiên kiểm tra không cần đăng nhập qua backend; chỉ fallback OAuth nếu user đã đăng nhập.
  */
 export async function checkExistingWeekReport(
   selectedWeek: SelectedWeekMeta,
+  options?: {
+    role?: FacilityDutyRole;
+    sheetTitle?: string;
+    spreadsheetId?: string;
+  },
 ): Promise<{
   needAuth?: boolean;
   result?: ExistingWeekCheckResult;
   error?: string;
 }> {
   const cfg = await loadWeeklySheetConfig();
-  const targetSpreadsheetId = cfg.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID;
+  const role: FacilityDutyRole = options?.role || 'Admin';
+  const defaultTabName =
+    role === 'CTV'
+      ? cfg.ctvSheetName || CTV_PROCESSING_SHEET_NAME
+      : cfg.adminSheetName || TEAM_LEADER_SHEET_NAME;
+  const targetSheetTitle = (options?.sheetTitle || defaultTabName).trim();
+  const targetSpreadsheetId =
+    (options?.spreadsheetId || '').trim() ||
+    (role === 'CTV' ? (cfg.ctvSpreadsheetId || '').trim() : '') ||
+    cfg.spreadsheetId ||
+    DEFAULT_WEEKLY_SPREADSHEET_ID;
 
   // 1. No-login check via Express backend
   try {
     const resp = await fetch(
-      `/api/weekly-warning-sheet/check?startIso=${encodeURIComponent(selectedWeek.startIso)}&endIso=${encodeURIComponent(selectedWeek.endIso)}&weekNumber=${encodeURIComponent(String(selectedWeek.weekNumber))}&spreadsheetId=${encodeURIComponent(targetSpreadsheetId)}`,
+      `/api/weekly-warning-sheet/check?startIso=${encodeURIComponent(selectedWeek.startIso)}&endIso=${encodeURIComponent(selectedWeek.endIso)}&weekNumber=${encodeURIComponent(String(selectedWeek.weekNumber))}&role=${encodeURIComponent(role)}&spreadsheetId=${encodeURIComponent(targetSpreadsheetId)}&sheetTitle=${encodeURIComponent(targetSheetTitle)}`,
       { cache: 'no-store' },
     );
     const json = await resp.json().catch(() => null);
@@ -1528,7 +1748,10 @@ export async function checkExistingWeekReport(
     const expectedDateRange = buildWeekDateRange(selectedWeek.startIso, selectedWeek.endIso);
     const expectedMonth = buildMonthLabelFromIso(selectedWeek.startIso);
 
-    const meta = await findExistingMasterSpreadsheet(token);
+    const meta = await findExistingMasterSpreadsheet(token, {
+      ...cfg,
+      spreadsheetId: targetSpreadsheetId,
+    });
     if (!meta) {
       return {
         result: {
@@ -1537,14 +1760,14 @@ export async function checkExistingWeekReport(
           spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${targetSpreadsheetId}/edit`,
           weekExists: false,
           weekCode,
-          sheetTitle: TEAM_LEADER_SHEET_NAME,
+          sheetTitle: targetSheetTitle,
           existingRowCount: 0,
           tabUrl: `https://docs.google.com/spreadsheets/d/${targetSpreadsheetId}/edit`,
         },
       };
     }
 
-    const tab = findMatchingWeekTab(meta.sheets, selectedWeek.startIso, selectedWeek.endIso);
+    const tab = findMatchingWeekTab(meta.sheets, selectedWeek.startIso, selectedWeek.endIso, targetSheetTitle);
     if (!tab) {
       return {
         result: {
@@ -1553,7 +1776,7 @@ export async function checkExistingWeekReport(
           spreadsheetUrl: meta.spreadsheetUrl,
           weekExists: false,
           weekCode,
-          sheetTitle: TEAM_LEADER_SHEET_NAME,
+          sheetTitle: targetSheetTitle,
           existingRowCount: 0,
           tabUrl: meta.spreadsheetUrl,
         },
@@ -1594,8 +1817,16 @@ export async function checkExistingWeekReport(
   }
 }
 
+export async function checkExistingWeekReportsBothRoles(selectedWeek: SelectedWeekMeta) {
+  const [admin, ctv] = await Promise.all([
+    checkExistingWeekReport(selectedWeek, { role: 'Admin' }),
+    checkExistingWeekReport(selectedWeek, { role: 'CTV' }),
+  ]);
+  return { admin, ctv };
+}
+
 /**
- * Tạo mới hoặc cập nhật lại tuần đang chọn vào Google Sheet cố định (mặc định: link user cung cấp),
+ * Tạo mới hoặc cập nhật lại tuần đang chọn vào Sheet Admin hoặc Sheet CTV,
  * không cần đăng nhập qua backend + Apps Script, sau đó đọc kiểm tra lại để xác nhận đã ghi thật.
  */
 export async function syncWeekReportToGoogleSheet(params: {
@@ -1603,13 +1834,45 @@ export async function syncWeekReportToGoogleSheet(params: {
   sourceRows: WeeklySourceRowRecord[];
   mode: 'create' | 'update';
   preferOAuth?: boolean;
+  role?: FacilityDutyRole;
+  targetSheetName?: string;
+  spreadsheetIdOverride?: string;
+  scriptUrlOverride?: string;
 }): Promise<WeeklySheetSyncResult> {
-  const { selectedWeek, sourceRows, mode, preferOAuth } = params;
+  const {
+    selectedWeek,
+    sourceRows,
+    mode,
+    preferOAuth,
+    role = 'Admin',
+    targetSheetName: explicitSheetName,
+    spreadsheetIdOverride,
+    scriptUrlOverride,
+  } = params;
   const weekCode = buildWeekCode(selectedWeek.startIso, selectedWeek.endIso);
   const weekPrefixNew = buildWeekPrefixNew(selectedWeek.weekNumber, selectedWeek.startIso);
-  const expectedTabTitle = buildWeekTabTitle(selectedWeek.startIso, selectedWeek.endIso);
+  const weekDateRange = buildWeekDateRange(selectedWeek.startIso, selectedWeek.endIso);
+  const monthLabel = buildMonthLabelFromIso(selectedWeek.startIso);
+  const weekOnlyLabel = `Tuần ${selectedWeek.weekNumber}`;
+
   const cfg = await loadWeeklySheetConfig();
-  const targetSpreadsheetId = cfg.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID;
+  const resolvedSheetName =
+    (explicitSheetName || '').trim() ||
+    (role === 'CTV'
+      ? (cfg.ctvSheetName || CTV_PROCESSING_SHEET_NAME).trim()
+      : (cfg.adminSheetName || TEAM_LEADER_SHEET_NAME).trim());
+  const targetSpreadsheetId =
+    (spreadsheetIdOverride || '').trim() ||
+    (role === 'CTV' ? (cfg.ctvSpreadsheetId || '').trim() : '') ||
+    cfg.spreadsheetId ||
+    DEFAULT_WEEKLY_SPREADSHEET_ID;
+  const targetScriptUrl =
+    (scriptUrlOverride || '').trim() ||
+    (role === 'CTV' ? (cfg.ctvAppsScriptUrl || '').trim() : '') ||
+    cfg.appsScriptUrl ||
+    undefined;
+
+  const historyKey = `${weekCode}__${role === 'CTV' ? 'CTV' : 'ADMIN'}`;
 
   // 1. Primary path (NO LOGIN): Backend -> Apps Script Web App + CSV Readback Verification
   if (!preferOAuth) {
@@ -1619,9 +1882,14 @@ export async function syncWeekReportToGoogleSheet(params: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           spreadsheetId: targetSpreadsheetId,
-          scriptUrl: cfg.appsScriptUrl || undefined,
+          scriptUrl: targetScriptUrl,
+          targetSheetName: resolvedSheetName,
+          role,
           selectedWeek,
           weekPrefix: weekPrefixNew,
+          weekDateRange,
+          monthLabel,
+          weekOnlyLabel,
           sourceRows,
           mode,
         }),
@@ -1629,29 +1897,43 @@ export async function syncWeekReportToGoogleSheet(params: {
       const json = await resp.json().catch(() => null);
       if (json?.success) {
         await saveWeeklySheetConfig({
-          spreadsheetId: json.spreadsheetId,
-          spreadsheetUrl: json.spreadsheetUrl,
+          ...(role === 'Admin'
+            ? {
+                spreadsheetId: json.spreadsheetId,
+                spreadsheetUrl: json.spreadsheetUrl,
+              }
+            : {}),
           weekSyncHistory: {
-            [weekCode]: {
+            ...(role === 'Admin'
+              ? {
+                  [weekCode]: {
+                    syncedAt: json.syncedAt,
+                    sheetId: json.sheetId,
+                    sheetTitle: json.sheetTitle,
+                  },
+                }
+              : {}),
+            [historyKey]: {
               syncedAt: json.syncedAt,
               sheetId: json.sheetId,
               sheetTitle: json.sheetTitle,
             },
           },
         });
-        return json as WeeklySheetSyncResult;
+        return { ...(json as WeeklySheetSyncResult), role };
       }
 
       if (json?.needsScriptUpdate && !(await getAccessToken())) {
         return {
           success: false,
           needsScriptUpdate: true,
+          role,
           mode,
           spreadsheetId: targetSpreadsheetId,
           spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${targetSpreadsheetId}/edit`,
           tabUrl: '',
           sheetId: 0,
-          sheetTitle: expectedTabTitle,
+          sheetTitle: resolvedSheetName,
           weekCode,
           syncedAt: '',
           updatedCount: 0,
@@ -1660,7 +1942,7 @@ export async function syncWeekReportToGoogleSheet(params: {
           totalRowsVerified: 0,
           message:
             json.message ||
-            'Apps Script trên Google Sheet chưa được cập nhật hàm tạo tab Báo cáo Tuần.',
+            `Apps Script trên Google Sheet chưa được cập nhật để ghi vào sheet "${resolvedSheetName}".`,
         };
       }
 
@@ -1669,19 +1951,20 @@ export async function syncWeekReportToGoogleSheet(params: {
       if (!existingToken) {
         return {
           success: false,
+          role,
           mode,
           spreadsheetId: targetSpreadsheetId,
           spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${targetSpreadsheetId}/edit`,
           tabUrl: '',
           sheetId: 0,
-          sheetTitle: expectedTabTitle,
+          sheetTitle: resolvedSheetName,
           weekCode,
           syncedAt: '',
           updatedCount: 0,
           addedCount: 0,
           resolvedCount: 0,
           totalRowsVerified: 0,
-          message: json?.message || json?.error || 'Không thể ghi dữ liệu lên Google Sheet.',
+          message: json?.message || json?.error || `Không thể ghi dữ liệu lên sheet "${resolvedSheetName}".`,
         };
       }
     } catch (err: any) {
@@ -1689,12 +1972,13 @@ export async function syncWeekReportToGoogleSheet(params: {
       if (!existingToken) {
         return {
           success: false,
+          role,
           mode,
           spreadsheetId: targetSpreadsheetId,
           spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${targetSpreadsheetId}/edit`,
           tabUrl: '',
           sheetId: 0,
-          sheetTitle: expectedTabTitle,
+          sheetTitle: resolvedSheetName,
           weekCode,
           syncedAt: '',
           updatedCount: 0,
@@ -1713,12 +1997,13 @@ export async function syncWeekReportToGoogleSheet(params: {
     return {
       success: false,
       needAuth: true,
+      role,
       mode,
       spreadsheetId: targetSpreadsheetId,
       spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${targetSpreadsheetId}/edit`,
       tabUrl: '',
       sheetId: 0,
-      sheetTitle: expectedTabTitle,
+      sheetTitle: resolvedSheetName,
       weekCode,
       syncedAt: '',
       updatedCount: 0,
@@ -1730,8 +2015,12 @@ export async function syncWeekReportToGoogleSheet(params: {
   }
 
   try {
-    const meta = await ensureMasterSpreadsheet(token);
-    let targetTab = findTeamLeaderTab(meta.sheets);
+    const existingMeta = await findExistingMasterSpreadsheet(token, {
+      ...cfg,
+      spreadsheetId: targetSpreadsheetId,
+    });
+    const meta = existingMeta || (await ensureMasterSpreadsheet(token));
+    let targetTab = findTeamLeaderTab(meta.sheets, resolvedSheetName);
     let isBrandNewTab = false;
 
     if (!targetTab) {
@@ -1746,7 +2035,7 @@ export async function syncWeekReportToGoogleSheet(params: {
               {
                 addSheet: {
                   properties: {
-                    title: TEAM_LEADER_SHEET_NAME,
+                    title: resolvedSheetName,
                     gridProperties: { frozenRowCount: 1 },
                   },
                 },
@@ -1757,11 +2046,11 @@ export async function syncWeekReportToGoogleSheet(params: {
       );
       const createdProps = addResp?.replies?.[0]?.addSheet?.properties;
       if (!createdProps?.sheetId && createdProps?.sheetId !== 0) {
-        throw new Error(`Không thể tạo sheet "${TEAM_LEADER_SHEET_NAME}" trong Google Sheet.`);
+        throw new Error(`Không thể tạo sheet "${resolvedSheetName}" trong Google Sheet.`);
       }
       targetTab = {
         sheetId: createdProps.sheetId,
-        title: createdProps.title || TEAM_LEADER_SHEET_NAME,
+        title: createdProps.title || resolvedSheetName,
       };
     }
 
@@ -1982,7 +2271,7 @@ export async function syncWeekReportToGoogleSheet(params: {
     const missingAfterWrite = sourceRows.filter(s => !verifiedCodes.has(s.recordCode));
     if (missingAfterWrite.length > 0) {
       throw new Error(
-        `Đọc kiểm tra lại sheet "${TEAM_LEADER_SHEET_NAME}" thấy thiếu ${missingAfterWrite.length} hồ sơ vừa ghi. Vui lòng thử lại.`,
+        `Đọc kiểm tra lại sheet "${resolvedSheetName}" thấy thiếu ${missingAfterWrite.length} hồ sơ vừa ghi. Vui lòng thử lại.`,
       );
     }
 
@@ -1995,11 +2284,24 @@ export async function syncWeekReportToGoogleSheet(params: {
 
     const tabUrl = `https://docs.google.com/spreadsheets/d/${meta.spreadsheetId}/edit#gid=${weekTab.sheetId}`;
     await saveWeeklySheetConfig({
-      spreadsheetId: meta.spreadsheetId,
-      spreadsheetUrl: meta.spreadsheetUrl,
-      spreadsheetTitle: meta.title,
+      ...(role === 'Admin'
+        ? {
+            spreadsheetId: meta.spreadsheetId,
+            spreadsheetUrl: meta.spreadsheetUrl,
+            spreadsheetTitle: meta.title,
+          }
+        : {}),
       weekSyncHistory: {
-        [weekCode]: {
+        ...(role === 'Admin'
+          ? {
+              [weekCode]: {
+                syncedAt: nowTs,
+                sheetId: weekTab.sheetId,
+                sheetTitle: weekTab.title,
+              },
+            }
+          : {}),
+        [historyKey]: {
           syncedAt: nowTs,
           sheetId: weekTab.sheetId,
           sheetTitle: weekTab.title,
@@ -2009,11 +2311,12 @@ export async function syncWeekReportToGoogleSheet(params: {
 
     const summaryMsg =
       mode === 'create'
-        ? `Đã tạo thành công ${addedCount} hồ sơ cho tuần ${selectedWeek.fullRange} trên Google Sheet (đã kiểm tra đọc lại ${verifiedCodes.size} dòng).`
-        : `Đã cập nhật tuần ${selectedWeek.fullRange} lúc ${nowTs}: ${updatedCount} dòng cập nhật, ${addedCount} thêm mới, ${resolvedCount} không còn cảnh báo.`;
+        ? `Đã tạo thành công ${addedCount} hồ sơ cho tuần ${selectedWeek.fullRange} vào sheet "${weekTab.title}" (đã kiểm tra đọc lại ${verifiedCodes.size} dòng).`
+        : `Đã cập nhật tuần ${selectedWeek.fullRange} vào sheet "${weekTab.title}" lúc ${nowTs}: ${updatedCount} dòng cập nhật, ${addedCount} thêm mới, ${resolvedCount} không còn cảnh báo.`;
 
     return {
       success: true,
+      role,
       mode,
       spreadsheetId: meta.spreadsheetId,
       spreadsheetUrl: meta.spreadsheetUrl,
@@ -2033,12 +2336,13 @@ export async function syncWeekReportToGoogleSheet(params: {
     return {
       success: false,
       needAuth,
+      role,
       mode,
-      spreadsheetId: '',
-      spreadsheetUrl: '',
+      spreadsheetId: targetSpreadsheetId,
+      spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${targetSpreadsheetId}/edit`,
       tabUrl: '',
       sheetId: 0,
-      sheetTitle: expectedTabTitle,
+      sheetTitle: resolvedSheetName,
       weekCode,
       syncedAt: '',
       updatedCount: 0,
@@ -2065,11 +2369,23 @@ export async function readAllWeeklyWarningRecords(): Promise<{
 }> {
   const cfg = await loadWeeklySheetConfig();
   const targetSpreadsheetId = cfg.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID;
+  const targetCtvSpreadsheetId = (cfg.ctvSpreadsheetId || '').trim();
 
-  // 1. Primary path (NO LOGIN): Backend reads all weekly tabs via public CSV
+  const targetAdminSheetName = (cfg.adminSheetName || TEAM_LEADER_SHEET_NAME).trim();
+  const targetCtvSheetName = (cfg.ctvSheetName || CTV_PROCESSING_SHEET_NAME).trim();
+
+  // 1. Primary path (NO LOGIN): Backend reads Admin & CTV sheets via public CSV
   try {
+    const query = new URLSearchParams({
+      spreadsheetId: targetSpreadsheetId,
+      adminSheetName: targetAdminSheetName,
+      ctvSheetName: targetCtvSheetName,
+    });
+    if (targetCtvSpreadsheetId && targetCtvSpreadsheetId !== targetSpreadsheetId) {
+      query.set('ctvSpreadsheetId', targetCtvSpreadsheetId);
+    }
     const resp = await fetch(
-      `/api/weekly-warning-sheet/records?spreadsheetId=${encodeURIComponent(targetSpreadsheetId)}`,
+      `/api/weekly-warning-sheet/records?${query.toString()}`,
       { cache: 'no-store' },
     );
     const json = await resp.json().catch(() => null);
@@ -2083,7 +2399,10 @@ export async function readAllWeeklyWarningRecords(): Promise<{
           Number(item.sheetId || 0),
           String(item.sheetTitle || ''),
         );
-        if (parsed) records.push(parsed);
+        if (parsed) {
+          parsed.dutyRole = isCtvSheetTitle(parsed.sheetTitle, cfg.ctvSheetName) ? 'CTV' : 'Admin';
+          records.push(parsed);
+        }
       });
 
       // Ensure reminderCount strictly reflects the total ticked approvals for each Cơ sở
@@ -2146,17 +2465,26 @@ export async function readAllWeeklyWarningRecords(): Promise<{
       };
     }
 
-    const weekTabs = meta.sheets.filter(
-      s => {
-        const lower = s.title.trim().toLowerCase();
-        return (
-          lower !== MASTER_OVERVIEW_TAB_TITLE.toLowerCase() &&
-          lower !== 'sheet1' &&
-          lower !== 'kiểm duyệt vệ sinh' &&
-          lower !== 'nhắc nhở'
-        );
-      },
+    const preferredLowerSet = new Set([
+      targetAdminSheetName.toLowerCase(),
+      targetCtvSheetName.toLowerCase(),
+    ]);
+    const preferredTabs = meta.sheets.filter(s =>
+      preferredLowerSet.has(s.title.trim().toLowerCase()),
     );
+    const weekTabs =
+      preferredTabs.length > 0
+        ? preferredTabs
+        : meta.sheets.filter(s => {
+            const lower = s.title.trim().toLowerCase();
+            return (
+              lower !== MASTER_OVERVIEW_TAB_TITLE.toLowerCase() &&
+              lower !== 'sheet1' &&
+              lower !== 'kiểm duyệt vệ sinh' &&
+              lower !== 'nhắc nhở' &&
+              lower !== 'xử lý phản hồi của phụ huynh'
+            );
+          });
     if (weekTabs.length === 0) {
       return {
         success: true,
@@ -2188,7 +2516,10 @@ export async function readAllWeeklyWarningRecords(): Promise<{
           tab.sheetId,
           tab.title,
         );
-        if (parsed) records.push(parsed);
+        if (parsed) {
+          parsed.dutyRole = isCtvSheetTitle(parsed.sheetTitle, cfg.ctvSheetName) ? 'CTV' : 'Admin';
+          records.push(parsed);
+        }
       }
     });
 
@@ -2327,6 +2658,12 @@ export async function updateTrackingRecordInGoogleSheet(
     record.teamLeader ||
     'Trưởng nhóm / QLCL';
 
+  const isCtvRecord =
+    isCtvSheetTitle(record.sheetTitle, cfg.ctvSheetName) ||
+    Boolean(cfg.ctvSpreadsheetId && record.spreadsheetId === cfg.ctvSpreadsheetId);
+  const effectiveScriptUrl =
+    (isCtvRecord && cfg.ctvAppsScriptUrl ? cfg.ctvAppsScriptUrl : cfg.appsScriptUrl) || undefined;
+
   // 1. Primary path (NO LOGIN): Backend -> Apps Script Web App + row readback
   try {
     const resp = await fetch('/api/weekly-warning-sheet/update-row', {
@@ -2334,7 +2671,7 @@ export async function updateTrackingRecordInGoogleSheet(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         spreadsheetId: record.spreadsheetId || cfg.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID,
-        scriptUrl: cfg.appsScriptUrl || undefined,
+        scriptUrl: effectiveScriptUrl,
         recordCode: record.recordCode,
         sheetTitle: record.sheetTitle,
         weekCode: record.weekCode,
@@ -2352,6 +2689,7 @@ export async function updateTrackingRecordInGoogleSheet(
         record.sheetTitle,
       );
       if (verified) {
+        verified.dutyRole = isCtvRecord ? 'CTV' : 'Admin';
         return {
           success: true,
           updatedRecord: verified,

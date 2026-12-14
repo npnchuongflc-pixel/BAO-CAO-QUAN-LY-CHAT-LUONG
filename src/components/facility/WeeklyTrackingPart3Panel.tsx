@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getCurrentUserProfile } from '../../services/workspaceAuth';
 import {
+  CTV_PROCESSING_SHEET_NAME,
   DEFAULT_WEEKLY_SPREADSHEET_ID,
   HANDLING_METHODS,
   MASTER_WEEKLY_SHEET_TITLE,
@@ -59,6 +60,10 @@ interface WeekdayAggregate {
   sheetNoCheckout: number;
   sheetMissingOccurrences: number;
   sheetMissingImagesSum: number;
+  sheetAdminNoCheckout: number;
+  sheetAdminMissingOccurrences: number;
+  sheetCtvNoCheckout: number;
+  sheetCtvMissingOccurrences: number;
   adminNoCheckout: number;
   adminMissingOccurrences: number;
   ctvNoCheckout: number;
@@ -86,6 +91,10 @@ function createEmptyWeekdayMap(): Map<string, WeekdayAggregate> {
       sheetNoCheckout: 0,
       sheetMissingOccurrences: 0,
       sheetMissingImagesSum: 0,
+      sheetAdminNoCheckout: 0,
+      sheetAdminMissingOccurrences: 0,
+      sheetCtvNoCheckout: 0,
+      sheetCtvMissingOccurrences: 0,
       adminNoCheckout: 0,
       adminMissingOccurrences: 0,
       ctvNoCheckout: 0,
@@ -202,14 +211,19 @@ function addRecordDetailsToWeekdayMap(
   targetMonthKey = '',
 ) {
   const entries = parseViolationEntries(record, targetMonthKey);
+  const isCtvRecord = record.dutyRole === 'CTV';
   entries.forEach(entry => {
     const bucket = map.get(entry.weekdayCode);
     if (!bucket) return;
     if (entry.isNoCheckout) {
       bucket.sheetNoCheckout += 1;
+      if (isCtvRecord) bucket.sheetCtvNoCheckout += 1;
+      else bucket.sheetAdminNoCheckout += 1;
     } else if (entry.isMissingImage) {
       bucket.sheetMissingOccurrences += 1;
       bucket.sheetMissingImagesSum += entry.deficit;
+      if (isCtvRecord) bucket.sheetCtvMissingOccurrences += 1;
+      else bucket.sheetAdminMissingOccurrences += 1;
     }
   });
 }
@@ -372,7 +386,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     return normalizeFacilityName(selectedFacilityFilter) || selectedFacilityFilter;
   }, [selectedFacilityFilter]);
 
-  // Tổng hợp theo THÁNG đang lọc ở phía trên (không bị thu hẹp theo khoảng ngày đơn lẻ)
+  // Tổng hợp theo kỳ & cơ sở đang lọc từ 2 sheet (hỗ trợ cả Tháng hoặc Từ ngày - Đến ngày)
   const monthScopedRecords = useMemo(() => {
     return records.filter(r => {
       if (activeGlobalMonthKey) {
@@ -386,6 +400,9 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
         if (monthKeys.length > 0 && !monthKeys.includes(activeGlobalMonthKey)) {
           return false;
         }
+      } else {
+        if (selectedDateFrom && r.endIso && r.endIso < selectedDateFrom) return false;
+        if (selectedDateTo && r.startIso && r.startIso > selectedDateTo) return false;
       }
       if (normalizedGlobalFacility !== 'all') {
         const rowFac = normalizeFacilityName(r.coSo) || r.coSo;
@@ -393,9 +410,9 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       }
       return true;
     });
-  }, [records, activeGlobalMonthKey, normalizedGlobalFacility]);
+  }, [records, activeGlobalMonthKey, normalizedGlobalFacility, selectedDateFrom, selectedDateTo]);
 
-  // Phần KPI Lớn & Chỉ số tái phạm chịu sự chi phối của "Bộ lọc báo cáo" (Tháng, Cơ sở, Khoảng ngày); Tổng hợp theo chiều dữ liệu đọc toàn bộ sheet
+  // Phần KPI Lớn & Chỉ số tái phạm chịu sự chi phối của "Bộ lọc báo cáo" (Tháng, Cơ sở, Khoảng ngày) từ cả 2 sheet Admin & CTV
   const reportScopedRecords = useMemo(() => {
     return records.filter(r => {
       if (activeGlobalMonthKey) {
@@ -416,43 +433,64 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     });
   }, [records, activeGlobalMonthKey, normalizedGlobalFacility, selectedDateFrom, selectedDateTo]);
 
-  // 4 KPI LỚN thống kê từ file Trưởng nhóm xử lý theo Bộ lọc báo cáo
+  // 4 KPI LỚN thống kê tổng hợp trực tiếp từ 2 sheet (Sheet Admin & Sheet CTV)
   const bigKpis = useMemo(() => {
-    const receivedCount = reportScopedRecords.length;
-    const approvedCount = reportScopedRecords.filter(r => r.handled === true).length;
-    const processingRate = receivedCount > 0 ? (approvedCount / receivedCount) * 100 : 0;
+    const computeRoleSummary = (subset: WeeklySheetTrackingRecord[]) => {
+      const received = subset.length;
+      const approved = subset.filter(r => r.handled === true).length;
+      const rate = received > 0 ? (approved / received) * 100 : 0;
+      let diffSum = 0;
+      let timed = 0;
+      subset.forEach(r => {
+        if (!r.updatedAt || !r.cutoffDate) return;
+        const yearHint =
+          (r.startIso && Number(r.startIso.slice(0, 4))) ||
+          (() => {
+            const mY = /\d{4}/.exec(r.cutoffDate || r.updatedAt || '');
+            return mY ? Number(mY[0]) : new Date().getFullYear();
+          })();
+        const updatedDayMs = parseCalendarDayUtcMs(r.updatedAt, yearHint);
+        const cutoffDayMs = parseCalendarDayUtcMs(r.cutoffDate, yearHint);
+        if (updatedDayMs !== null && cutoffDayMs !== null) {
+          diffSum += Math.max(0, Math.round((updatedDayMs - cutoffDayMs) / 86_400_000));
+          timed += 1;
+        }
+      });
+      return {
+        received,
+        approved,
+        rate,
+        totalDiffDays: diffSum,
+        timedCount: timed,
+        avgDays: timed > 0 ? diffSum / timed : null,
+      };
+    };
 
-    let totalDiffDays = 0;
-    let timedCount = 0;
-    reportScopedRecords.forEach(r => {
-      if (!r.updatedAt || !r.cutoffDate) return;
-      const yearHint =
-        (r.startIso && Number(r.startIso.slice(0, 4))) ||
-        (() => {
-          const mY = /\d{4}/.exec(r.cutoffDate || r.updatedAt || '');
-          return mY ? Number(mY[0]) : new Date().getFullYear();
-        })();
-      const updatedDayMs = parseCalendarDayUtcMs(r.updatedAt, yearHint);
-      const cutoffDayMs = parseCalendarDayUtcMs(r.cutoffDate, yearHint);
-      if (updatedDayMs !== null && cutoffDayMs !== null) {
-        const diffDays = Math.max(0, Math.round((updatedDayMs - cutoffDayMs) / 86_400_000));
-        totalDiffDays += diffDays;
-        timedCount += 1;
-      }
-    });
+    const adminRows = reportScopedRecords.filter(r => r.dutyRole !== 'CTV');
+    const ctvRows = reportScopedRecords.filter(r => r.dutyRole === 'CTV');
+    const adminStats = computeRoleSummary(adminRows);
+    const ctvStats = computeRoleSummary(ctvRows);
+
+    const receivedCount = reportScopedRecords.length;
+    const approvedCount = adminStats.approved + ctvStats.approved;
+    const processingRate = receivedCount > 0 ? (approvedCount / receivedCount) * 100 : 0;
+    const totalDiffDays = adminStats.totalDiffDays + ctvStats.totalDiffDays;
+    const timedCount = adminStats.timedCount + ctvStats.timedCount;
     const avgProcessingDays = timedCount > 0 ? totalDiffDays / timedCount : null;
 
-    const methodCounts: Record<MethodBucketKey, number> = {
-      'Nhắc nhở': 0,
-      'Cảnh cáo': 0,
-      'Kỷ luật': 0,
-      'Sa thải': 0,
+    const methodCounts: Record<MethodBucketKey, { total: number; admin: number; ctv: number }> = {
+      'Nhắc nhở': { total: 0, admin: 0, ctv: 0 },
+      'Cảnh cáo': { total: 0, admin: 0, ctv: 0 },
+      'Kỷ luật': { total: 0, admin: 0, ctv: 0 },
+      'Sa thải': { total: 0, admin: 0, ctv: 0 },
     };
     let methodChosenTotal = 0;
     reportScopedRecords.forEach(r => {
       const bucket = normalizeHandlingMethodBucket(r.handlingMethod);
       if (bucket) {
-        methodCounts[bucket] += 1;
+        methodCounts[bucket].total += 1;
+        if (r.dutyRole === 'CTV') methodCounts[bucket].ctv += 1;
+        else methodCounts[bucket].admin += 1;
         methodChosenTotal += 1;
       }
     });
@@ -462,35 +500,45 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       label: MethodBucketKey;
       filterMatch: string;
       count: number;
+      adminCount: number;
+      ctvCount: number;
       percent: number;
     }> = [
       {
         index: 1,
         label: 'Nhắc nhở',
         filterMatch: 'Nhắc nhở',
-        count: methodCounts['Nhắc nhở'],
-        percent: methodChosenTotal > 0 ? (methodCounts['Nhắc nhở'] / methodChosenTotal) * 100 : 0,
+        count: methodCounts['Nhắc nhở'].total,
+        adminCount: methodCounts['Nhắc nhở'].admin,
+        ctvCount: methodCounts['Nhắc nhở'].ctv,
+        percent: methodChosenTotal > 0 ? (methodCounts['Nhắc nhở'].total / methodChosenTotal) * 100 : 0,
       },
       {
         index: 2,
         label: 'Cảnh cáo',
         filterMatch: 'Cảnh báo',
-        count: methodCounts['Cảnh cáo'],
-        percent: methodChosenTotal > 0 ? (methodCounts['Cảnh cáo'] / methodChosenTotal) * 100 : 0,
+        count: methodCounts['Cảnh cáo'].total,
+        adminCount: methodCounts['Cảnh cáo'].admin,
+        ctvCount: methodCounts['Cảnh cáo'].ctv,
+        percent: methodChosenTotal > 0 ? (methodCounts['Cảnh cáo'].total / methodChosenTotal) * 100 : 0,
       },
       {
         index: 3,
         label: 'Kỷ luật',
         filterMatch: 'Kỉ luật',
-        count: methodCounts['Kỷ luật'],
-        percent: methodChosenTotal > 0 ? (methodCounts['Kỷ luật'] / methodChosenTotal) * 100 : 0,
+        count: methodCounts['Kỷ luật'].total,
+        adminCount: methodCounts['Kỷ luật'].admin,
+        ctvCount: methodCounts['Kỷ luật'].ctv,
+        percent: methodChosenTotal > 0 ? (methodCounts['Kỷ luật'].total / methodChosenTotal) * 100 : 0,
       },
       {
         index: 4,
         label: 'Sa thải',
         filterMatch: 'Sa Thải',
-        count: methodCounts['Sa thải'],
-        percent: methodChosenTotal > 0 ? (methodCounts['Sa thải'] / methodChosenTotal) * 100 : 0,
+        count: methodCounts['Sa thải'].total,
+        adminCount: methodCounts['Sa thải'].admin,
+        ctvCount: methodCounts['Sa thải'].ctv,
+        percent: methodChosenTotal > 0 ? (methodCounts['Sa thải'].total / methodChosenTotal) * 100 : 0,
       },
     ];
 
@@ -503,12 +551,17 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       timedCount,
       methodChosenTotal,
       methodBreakdown,
+      adminStats,
+      ctvStats,
     };
   }, [reportScopedRecords]);
 
   const recurrenceStats = useMemo(() => {
     const facilityWeeksMap = new Map<string, { weeks: Set<string>; rowCount: number }>();
     reportScopedRecords.forEach(r => {
+      if (r.status === 'Không còn cảnh báo sau cập nhật' && r.noCheckoutDays === 0 && r.missingImages === 0) {
+        return;
+      }
       const facKey = normalizeFacilityName(r.coSo) || r.coSo.trim();
       if (!facKey) return;
       const cur = facilityWeeksMap.get(facKey) || { weeks: new Set<string>(), rowCount: 0 };
@@ -523,7 +576,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     let repeatRecordCount = 0;
 
     facilityWeeksMap.forEach(entry => {
-      const violationTimes = Math.max(entry.weeks.size, entry.rowCount);
+      const violationTimes = entry.weeks.size || entry.rowCount;
       if (violationTimes >= 2) {
         repeatFacilityCount += 1;
         repeatRecordCount += entry.rowCount;
@@ -617,11 +670,15 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       const missingImageOccurrences =
         w.sheetMissingOccurrences + w.adminMissingOccurrences + w.ctvMissingOccurrences;
       const totalViolations = noCheckoutCount + missingImageOccurrences;
+      const adminTotal = w.sheetAdminNoCheckout + w.sheetAdminMissingOccurrences + w.adminNoCheckout + w.adminMissingOccurrences;
+      const ctvTotal = w.sheetCtvNoCheckout + w.sheetCtvMissingOccurrences + w.ctvNoCheckout + w.ctvMissingOccurrences;
       return {
         ...w,
         noCheckoutCount,
         missingImageOccurrences,
         totalViolations,
+        adminTotal,
+        ctvTotal,
       };
     });
 
@@ -683,14 +740,18 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     };
   }, [monthScopedRecords, staffViolations, activeGlobalMonthKey, normalizedGlobalFacility]);
 
-  // Phân loại lượt vi phạm Admin vs CTV dựa theo Lịch nghỉ cố định của Admin tại từng cơ sở (theo tháng đang lọc)
+  // Phân loại trực tiếp từ 2 sheet riêng biệt: Sheet Admin vs Sheet CTV
   const adminCtvStats = useMemo(() => {
     let adminNoCheckout = 0;
     let adminMissingOccurrences = 0;
     let adminMissingImagesSum = 0;
+    let adminRowsCount = 0;
+    let adminHandledCount = 0;
     let ctvNoCheckout = 0;
     let ctvMissingOccurrences = 0;
     let ctvMissingImagesSum = 0;
+    let ctvRowsCount = 0;
+    let ctvHandledCount = 0;
 
     const facilityMap = new Map<
       string,
@@ -712,8 +773,19 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     >();
 
     monthScopedRecords.forEach(r => {
+      const isCtvSheet = r.dutyRole === 'CTV';
+      const isAdminSheet = r.dutyRole === 'Admin';
+      if (isCtvSheet) {
+        ctvRowsCount += 1;
+        if (r.handled) ctvHandledCount += 1;
+      } else {
+        adminRowsCount += 1;
+        if (r.handled) adminHandledCount += 1;
+      }
+
       const entries = parseViolationEntries(r, activeGlobalMonthKey);
-      if (entries.length === 0) return;
+      const hasNumericFallback = entries.length === 0 && (r.noCheckoutDays > 0 || r.missingImages > 0);
+      if (entries.length === 0 && !hasNumericFallback) return;
 
       const facKey = normalizeFacilityName(r.coSo) || r.coSo.trim() || 'Khác';
       const sched = findAdminScheduleForFacility(facKey, adminSchedule);
@@ -737,33 +809,62 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
         totalViolations: 0,
       };
 
-      entries.forEach(entry => {
-        const isCtvTurn = getFacilityDutyForWeekday(facKey, entry.weekdayCode, adminSchedule).role === 'CTV';
-        if (isCtvTurn) {
-          if (entry.isNoCheckout) {
-            ctvNoCheckout += 1;
-            cur.ctvNoCheckout += 1;
-          } else if (entry.isMissingImage) {
-            ctvMissingOccurrences += 1;
-            ctvMissingImagesSum += entry.deficit;
-            cur.ctvMissingOccurrences += 1;
-            cur.ctvMissingImagesSum += entry.deficit;
+      if (entries.length > 0) {
+        entries.forEach(entry => {
+          const isCtvTurn = isCtvSheet
+            ? true
+            : isAdminSheet
+              ? false
+              : getFacilityDutyForWeekday(facKey, entry.weekdayCode, adminSchedule).role === 'CTV';
+          if (isCtvTurn) {
+            if (entry.isNoCheckout) {
+              ctvNoCheckout += 1;
+              cur.ctvNoCheckout += 1;
+            } else if (entry.isMissingImage) {
+              ctvMissingOccurrences += 1;
+              ctvMissingImagesSum += entry.deficit;
+              cur.ctvMissingOccurrences += 1;
+              cur.ctvMissingImagesSum += entry.deficit;
+            }
+            cur.ctvTotal += 1;
+          } else {
+            if (entry.isNoCheckout) {
+              adminNoCheckout += 1;
+              cur.adminNoCheckout += 1;
+            } else if (entry.isMissingImage) {
+              adminMissingOccurrences += 1;
+              adminMissingImagesSum += entry.deficit;
+              cur.adminMissingOccurrences += 1;
+              cur.adminMissingImagesSum += entry.deficit;
+            }
+            cur.adminTotal += 1;
           }
-          cur.ctvTotal += 1;
+          cur.totalViolations += 1;
+        });
+      } else {
+        // Fallback trực tiếp theo cột G (KCO) & H (Số ảnh thiếu) của từng sheet nếu chi tiết ngày viết tay khác chuẩn
+        const kco = Math.max(0, r.noCheckoutDays || 0);
+        const missImg = Math.max(0, r.missingImages || 0);
+        const missOcc = missImg > 0 ? 1 : 0;
+        if (isCtvSheet) {
+          ctvNoCheckout += kco;
+          ctvMissingOccurrences += missOcc;
+          ctvMissingImagesSum += missImg;
+          cur.ctvNoCheckout += kco;
+          cur.ctvMissingOccurrences += missOcc;
+          cur.ctvMissingImagesSum += missImg;
+          cur.ctvTotal += kco + missOcc;
         } else {
-          if (entry.isNoCheckout) {
-            adminNoCheckout += 1;
-            cur.adminNoCheckout += 1;
-          } else if (entry.isMissingImage) {
-            adminMissingOccurrences += 1;
-            adminMissingImagesSum += entry.deficit;
-            cur.adminMissingOccurrences += 1;
-            cur.adminMissingImagesSum += entry.deficit;
-          }
-          cur.adminTotal += 1;
+          adminNoCheckout += kco;
+          adminMissingOccurrences += missOcc;
+          adminMissingImagesSum += missImg;
+          cur.adminNoCheckout += kco;
+          cur.adminMissingOccurrences += missOcc;
+          cur.adminMissingImagesSum += missImg;
+          cur.adminTotal += kco + missOcc;
         }
-        cur.totalViolations += 1;
-      });
+        cur.totalViolations += kco + missOcc;
+      }
 
       facilityMap.set(facKey, cur);
     });
@@ -782,6 +883,10 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     );
 
     return {
+      adminRowsCount,
+      adminHandledCount,
+      ctvRowsCount,
+      ctvHandledCount,
       adminNoCheckout,
       adminMissingOccurrences,
       adminMissingImagesSum,
@@ -803,10 +908,12 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       {
         key: string;
         label: string;
-        sheetTitle: string;
-        tabUrl: string;
         startIso: string;
         total: number;
+        adminCount: number;
+        ctvCount: number;
+        adminTabUrl: string;
+        ctvTabUrl: string;
         unhandled: number;
         pendingQlcl: number;
         closed: number;
@@ -816,14 +923,16 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       }
     >();
 
-    records.forEach(r => {
+    monthScopedRecords.forEach(r => {
       const cur = map.get(r.weekCode) || {
         key: r.weekCode,
         label: r.weekLabel || r.sheetTitle,
-        sheetTitle: r.sheetTitle,
-        tabUrl: r.tabUrl,
         startIso: r.startIso,
         total: 0,
+        adminCount: 0,
+        ctvCount: 0,
+        adminTabUrl: '',
+        ctvTabUrl: '',
         unhandled: 0,
         pendingQlcl: 0,
         closed: 0,
@@ -832,6 +941,13 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
         totalNoCheckoutDays: 0,
       };
       cur.total += 1;
+      if (r.dutyRole === 'CTV') {
+        cur.ctvCount += 1;
+        if (!cur.ctvTabUrl && r.tabUrl) cur.ctvTabUrl = r.tabUrl;
+      } else {
+        cur.adminCount += 1;
+        if (!cur.adminTabUrl && r.tabUrl) cur.adminTabUrl = r.tabUrl;
+      }
       cur.totalMissingImages += r.missingImages;
       cur.totalNoCheckoutDays += r.noCheckoutDays;
       if (r.status === 'Chưa xử lý') cur.unhandled += 1;
@@ -844,7 +960,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     return Array.from(map.values()).sort((a, b) =>
       (b.startIso || b.key).localeCompare(a.startIso || a.key),
     );
-  }, [records]);
+  }, [monthScopedRecords]);
 
   const byWeekdayAgg = useMemo(() => {
     const map = createEmptyWeekdayMap();
@@ -875,11 +991,15 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       const missingImageOccurrences =
         w.sheetMissingOccurrences + w.adminMissingOccurrences + w.ctvMissingOccurrences;
       const totalViolations = noCheckoutCount + missingImageOccurrences;
+      const adminTotal = w.sheetAdminNoCheckout + w.sheetAdminMissingOccurrences + w.adminNoCheckout + w.adminMissingOccurrences;
+      const ctvTotal = w.sheetCtvNoCheckout + w.sheetCtvMissingOccurrences + w.ctvNoCheckout + w.ctvMissingOccurrences;
       return {
         ...w,
         noCheckoutCount,
         missingImageOccurrences,
         totalViolations,
+        adminTotal,
+        ctvTotal,
       };
     });
 
@@ -908,7 +1028,11 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       {
         coSo: string;
         total: number;
+        adminCount: number;
+        ctvCount: number;
         unhandled: number;
+        unhandledAdmin: number;
+        unhandledCtv: number;
         pendingQlcl: number;
         closed: number;
         cleared: number;
@@ -916,11 +1040,15 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
         totalNoCheckoutDays: number;
       }
     >();
-    records.forEach(r => {
+    monthScopedRecords.forEach(r => {
       const cur = map.get(r.coSo) || {
         coSo: r.coSo,
         total: 0,
+        adminCount: 0,
+        ctvCount: 0,
         unhandled: 0,
+        unhandledAdmin: 0,
+        unhandledCtv: 0,
         pendingQlcl: 0,
         closed: 0,
         cleared: 0,
@@ -928,10 +1056,15 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
         totalNoCheckoutDays: 0,
       };
       cur.total += 1;
+      if (r.dutyRole === 'CTV') cur.ctvCount += 1;
+      else cur.adminCount += 1;
       cur.totalMissingImages += r.missingImages;
       cur.totalNoCheckoutDays += r.noCheckoutDays;
-      if (r.status === 'Chưa xử lý') cur.unhandled += 1;
-      else if (r.status === 'Chờ QLCL xác nhận') cur.pendingQlcl += 1;
+      if (r.status === 'Chưa xử lý') {
+        cur.unhandled += 1;
+        if (r.dutyRole === 'CTV') cur.unhandledCtv += 1;
+        else cur.unhandledAdmin += 1;
+      } else if (r.status === 'Chờ QLCL xác nhận') cur.pendingQlcl += 1;
       else if (r.status === 'Đã đóng') cur.closed += 1;
       else cur.cleared += 1;
       map.set(r.coSo, cur);
@@ -939,7 +1072,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
     return Array.from(map.values()).sort(
       (a, b) => b.unhandled - a.unhandled || b.pendingQlcl - a.pendingQlcl || a.coSo.localeCompare(b.coSo, 'vi'),
     );
-  }, [records]);
+  }, [monthScopedRecords]);
 
   const byMethodAgg = useMemo(() => {
     const map = new Map<
@@ -947,6 +1080,8 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       {
         method: string;
         total: number;
+        adminCount: number;
+        ctvCount: number;
         unhandled: number;
         pendingQlcl: number;
         closed: number;
@@ -954,19 +1089,23 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       }
     >();
     HANDLING_METHODS.forEach(m => {
-      map.set(m, { method: m, total: 0, unhandled: 0, pendingQlcl: 0, closed: 0, cleared: 0 });
+      map.set(m, { method: m, total: 0, adminCount: 0, ctvCount: 0, unhandled: 0, pendingQlcl: 0, closed: 0, cleared: 0 });
     });
-    records.forEach(r => {
+    monthScopedRecords.forEach(r => {
       const key = r.handlingMethod.trim() || '(Chưa chọn phương án)';
       const cur = map.get(key) || {
         method: key,
         total: 0,
+        adminCount: 0,
+        ctvCount: 0,
         unhandled: 0,
         pendingQlcl: 0,
         closed: 0,
         cleared: 0,
       };
       cur.total += 1;
+      if (r.dutyRole === 'CTV') cur.ctvCount += 1;
+      else cur.adminCount += 1;
       if (r.status === 'Chưa xử lý') cur.unhandled += 1;
       else if (r.status === 'Chờ QLCL xác nhận') cur.pendingQlcl += 1;
       else if (r.status === 'Đã đóng') cur.closed += 1;
@@ -974,21 +1113,44 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
       map.set(key, cur);
     });
     return Array.from(map.values());
-  }, [records]);
+  }, [monthScopedRecords]);
 
   const byStatusAgg = useMemo(() => {
     return ALL_STATUSES.map(status => {
-      const matched = records.filter(r => r.status === status);
+      const matched = monthScopedRecords.filter(r => r.status === status);
+      const adminCount = matched.filter(r => r.dutyRole !== 'CTV').length;
+      const ctvCount = matched.filter(r => r.dutyRole === 'CTV').length;
       return {
         status,
         count: matched.length,
+        adminCount,
+        ctvCount,
         percent:
-          records.length > 0
-            ? ((matched.length / records.length) * 100).toFixed(1)
+          monthScopedRecords.length > 0
+            ? ((matched.length / monthScopedRecords.length) * 100).toFixed(1)
             : '0.0',
       };
     });
-  }, [records]);
+  }, [monthScopedRecords]);
+
+  const adminSheetTitle = (config.adminSheetName || TEAM_LEADER_SHEET_NAME).trim();
+  const ctvSheetTitle = (config.ctvSheetName || CTV_PROCESSING_SHEET_NAME).trim();
+  const sheetDirectLinks = useMemo(() => {
+    const adminRec = records.find(r => r.dutyRole !== 'CTV' && isSafeSpreadsheetUrl(r.tabUrl));
+    const ctvRec = records.find(r => r.dutyRole === 'CTV' && isSafeSpreadsheetUrl(r.tabUrl));
+    const fallbackAdminUrl =
+      config.spreadsheetUrl ||
+      `https://docs.google.com/spreadsheets/d/${config.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID}/edit`;
+    const fallbackCtvUrl =
+      config.ctvSpreadsheetUrl ||
+      (config.ctvSpreadsheetId
+        ? `https://docs.google.com/spreadsheets/d/${config.ctvSpreadsheetId}/edit`
+        : fallbackAdminUrl);
+    return {
+      adminUrl: adminRec?.tabUrl || fallbackAdminUrl,
+      ctvUrl: ctvRec?.tabUrl || fallbackCtvUrl,
+    };
+  }, [records, config]);
 
   const safeMasterUrl = isSafeSpreadsheetUrl(spreadsheetUrl) ? spreadsheetUrl : '';
   const activeSheetId = config.spreadsheetId || DEFAULT_WEEKLY_SPREADSHEET_ID;
@@ -1003,16 +1165,49 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
           </div>
           <div>
             <h4 className="text-xs sm:text-sm font-bold uppercase tracking-wide text-[#1A3A5C]">
-              Tổng Hợp &amp; Theo Dõi Xử Lý Hồ Sơ Tuần ({MASTER_WEEKLY_SHEET_TITLE})
+              Tổng Hợp &amp; Theo Dõi Xử Lý Từ 2 Sheet (Admin &amp; CTV)
             </h4>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Đọc trực tiếp tất cả các tuần từ Google Sheet (<span className="font-mono">{activeSheetId}</span>) • Tuần mới không xóa việc tồn đọng của tuần trước
+              Đọc trực tiếp từ <strong>“{adminSheetTitle}”</strong> &amp; <strong>“{ctvSheetTitle}”</strong> ({MASTER_WEEKLY_SHEET_TITLE})
               {userLabel && <span className="ml-1.5 text-emerald-700 font-semibold">• Google: {userLabel}</span>}
               {lastLoadedAt && <span className="ml-1.5 font-mono text-slate-400">• Đọc lúc {lastLoadedAt}</span>}
             </p>
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isSafeSpreadsheetUrl(sheetDirectLinks.adminUrl) && (
+            <a
+              href={sheetDirectLinks.adminUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#1B5EA6] border border-sky-200 text-[11px] font-semibold transition-colors"
+            >
+              <span>Sheet Admin</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+          {isSafeSpreadsheetUrl(sheetDirectLinks.ctvUrl) && (
+            <a
+              href={sheetDirectLinks.ctvUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-[11px] font-semibold transition-colors"
+            >
+              <span>Sheet CTV</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadRecords()}
+            disabled={isLoading}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${isLoading ? 'animate-spin' : ''}`} />
+            <span>Tải lại</span>
+          </button>
+        </div>
       </div>
 
       <div className="p-4 sm:p-5 space-y-4 text-xs">
@@ -1027,16 +1222,16 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
         {isLoading && records.length === 0 ? (
           <div className="p-6 text-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 flex items-center justify-center gap-2">
             <RefreshCw className="w-4 h-4 animate-spin text-[#1B5EA6]" />
-            <span>Đang đọc dữ liệu các tuần từ Google Sheet (không cần đăng nhập)...</span>
+            <span>Đang đọc dữ liệu từ 2 sheet Admin &amp; CTV (không cần đăng nhập)...</span>
           </div>
         ) : !isLoading && (!spreadsheetFound || records.length === 0) ? (
           <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50 text-slate-600 space-y-2">
             <p>
-              Chưa có hồ sơ nào trong sheet <strong>“{TEAM_LEADER_SHEET_NAME}”</strong> của Google Sheet (
+              Chưa có hồ sơ nào trong 2 sheet <strong>“{adminSheetTitle}”</strong> và <strong>“{ctvSheetTitle}”</strong> của Google Sheet (
               <span className="font-mono font-semibold text-slate-700">{activeSheetId}</span>).
             </p>
             <p>
-              Hãy bấm nút <strong>“Tạo báo cáo xử lý trên Google Sheet”</strong> ở <strong>Phần 2</strong> để ghi dữ liệu tuần vào sheet <strong>“{TEAM_LEADER_SHEET_NAME}”</strong>; sau khi ghi xong, Phần 3 sẽ tự động đọc và tổng hợp tại đây.
+              Hãy bấm nút <strong>“Tạo báo cáo xử lý trên Google Sheet”</strong> ở <strong>Phần 2</strong> để đồng bộ tuần cần xử lý; sau khi ghi xong, Phần 3 sẽ tự động đọc và tổng hợp tại đây.
             </p>
           </div>
         ) : (
@@ -1046,19 +1241,19 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-[#1A3A5C]">
                   <Filter className="w-3.5 h-3.5 text-emerald-600" />
-                  KPI Lớn Theo “Bộ Lọc Báo Cáo”
+                  Tổng Hợp Theo “Bộ Lọc Báo Cáo”
                 </span>
                 <span className="px-2 py-0.5 rounded-md border border-slate-200 bg-white font-semibold text-slate-700">
-                  Tháng: {activeGlobalMonthKey || 'Tất cả các tháng'}
+                  {activeGlobalMonthKey ? `Tháng: ${activeGlobalMonthKey}` : selectedDateFrom || selectedDateTo ? `Khoảng: ${selectedDateFrom || '...'} → ${selectedDateTo || '...'}` : 'Tất cả thời gian'}
                 </span>
                 <span className="px-2 py-0.5 rounded-md border border-slate-200 bg-white font-semibold text-slate-700">
                   Cơ sở: {normalizedGlobalFacility === 'all' ? 'Tất cả cơ sở' : normalizedGlobalFacility}
                 </span>
               </div>
-              <span className="text-[11px] font-mono text-slate-500">
-                Đang thống kê{' '}
-                <strong className="text-[#1A3A5C]">{reportScopedRecords.length}</strong> / {records.length}{' '}
-                hàng từ sheet “{TEAM_LEADER_SHEET_NAME}”
+              <span className="text-[11px] font-mono text-slate-600">
+                Đọc <strong className="text-[#1A3A5C]">{reportScopedRecords.length}</strong> hồ sơ ({' '}
+                <strong className="text-[#1B5EA6]">Admin: {bigKpis.adminStats.received}</strong> ·{' '}
+                <strong className="text-purple-700">CTV: {bigKpis.ctvStats.received}</strong>)
               </span>
             </div>
 
@@ -1068,18 +1263,27 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
               <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-                    1. Số lượt trưởng nhóm tiếp nhận
+                    1. Số hồ sơ 2 sheet tiếp nhận
                   </span>
                   <div className="mt-2 flex items-baseline gap-1.5">
                     <span className="text-2xl sm:text-3xl font-extrabold text-[#1A3A5C] font-mono tabular-nums">
                       {bigKpis.receivedCount}
                     </span>
-                    <span className="text-xs font-semibold text-slate-500">lượt / hàng</span>
+                    <span className="text-xs font-semibold text-slate-500">hồ sơ</span>
+                  </div>
+                  <div className="mt-1.5 text-[10.5px] font-mono text-slate-600 flex flex-wrap gap-x-2">
+                    <span>
+                      Admin: <strong className="text-[#1B5EA6]">{bigKpis.adminStats.received}</strong> ({bigKpis.adminStats.approved} duyệt)
+                    </span>
+                    <span>•</span>
+                    <span>
+                      CTV: <strong className="text-purple-700">{bigKpis.ctvStats.received}</strong> ({bigKpis.ctvStats.approved} duyệt)
+                    </span>
                   </div>
                 </div>
                 <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600 flex items-center justify-between">
                   <span>
-                    Đã tick duyệt: <strong className="text-emerald-700 font-mono">{bigKpis.approvedCount}</strong>
+                    Đã duyệt: <strong className="text-emerald-700 font-mono">{bigKpis.approvedCount}</strong>
                   </span>
                   <span>
                     Chưa duyệt:{' '}
@@ -1112,8 +1316,8 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                       style={{ width: `${Math.min(100, Math.max(0, bigKpis.processingRate))}%` }}
                     />
                   </div>
-                  <p className="text-[10.5px] text-slate-600">
-                    Số lượt tick <em>Trưởng nhóm đã duyệt</em> / Tổng số hàng tương ứng
+                  <p className="text-[10.5px] text-slate-600 font-mono">
+                    Admin: {bigKpis.adminStats.rate.toFixed(0)}% ({bigKpis.adminStats.approved}/{bigKpis.adminStats.received}) · CTV: {bigKpis.ctvStats.rate.toFixed(0)}% ({bigKpis.ctvStats.approved}/{bigKpis.ctvStats.received})
                   </p>
                 </div>
               </div>
@@ -1134,7 +1338,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                 <div className="mt-3 pt-2.5 border-t border-amber-200/60 text-[10.5px] text-amber-900/90 space-y-0.5">
                   {bigKpis.timedCount > 0 ? (
                     <div className="font-mono font-semibold">
-                      Tổng {bigKpis.totalDiffDays} ngày / {bigKpis.timedCount} lượt có Thời gian cập nhật
+                      Admin: {bigKpis.adminStats.avgDays !== null ? `${bigKpis.adminStats.avgDays.toFixed(1)}n` : '--'} ({bigKpis.adminStats.timedCount}) · CTV: {bigKpis.ctvStats.avgDays !== null ? `${bigKpis.ctvStats.avgDays.toFixed(1)}n` : '--'} ({bigKpis.ctvStats.timedCount})
                     </div>
                   ) : (
                     <div className="italic text-amber-800/80">
@@ -1170,8 +1374,8 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                         <span className="text-sm font-extrabold">
                           {item.percent.toFixed(1)}%
                         </span>
-                        <span className="text-[10px] text-slate-500">
-                          ({item.count})
+                        <span className="text-[10px] text-slate-500" title={`Admin: ${item.adminCount} · CTV: ${item.ctvCount}`}>
+                          ({item.adminCount}A/{item.ctvCount}C)
                         </span>
                       </div>
                     </div>
@@ -1269,12 +1473,10 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                         </span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] text-slate-700 font-mono tabular-nums">
-                        Không check out: <strong className="text-rose-700">{topViolationStats.top1Weekday.noCheckoutCount}</strong>
+                        Không CO: <strong className="text-rose-700">{topViolationStats.top1Weekday.noCheckoutCount}</strong>
                         {' · '}
                         Thiếu ảnh: <strong className="text-amber-800">{topViolationStats.top1Weekday.missingImageOccurrences}</strong>
-                        {topViolationStats.top1Weekday.sheetMissingImagesSum > 0 && (
-                          <span className="text-slate-500"> ({topViolationStats.top1Weekday.sheetMissingImagesSum} ảnh)</span>
-                        )}
+                        <span className="text-slate-500"> ({topViolationStats.top1Weekday.adminTotal}A/{topViolationStats.top1Weekday.ctvTotal}C)</span>
                       </div>
                     </div>
 
@@ -1296,12 +1498,10 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                             </span>
                           </div>
                           <div className="mt-0.5 text-[10.5px] text-slate-700 font-mono tabular-nums">
-                            Không check out: <strong className="text-rose-700">{topViolationStats.top2Weekday.noCheckoutCount}</strong>
+                            Không CO: <strong className="text-rose-700">{topViolationStats.top2Weekday.noCheckoutCount}</strong>
                             {' · '}
                             Thiếu ảnh: <strong className="text-amber-800">{topViolationStats.top2Weekday.missingImageOccurrences}</strong>
-                            {topViolationStats.top2Weekday.sheetMissingImagesSum > 0 && (
-                              <span className="text-slate-500"> ({topViolationStats.top2Weekday.sheetMissingImagesSum} ảnh)</span>
-                            )}
+                            <span className="text-slate-500"> ({topViolationStats.top2Weekday.adminTotal}A/{topViolationStats.top2Weekday.ctvTotal}C)</span>
                           </div>
                         </>
                       ) : (
@@ -1320,10 +1520,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
 
                 <div className="pt-2 border-t border-amber-200/70 text-[10.5px] flex items-center justify-between gap-2">
                   <span className="text-slate-600 truncate">
-                    Tổng hợp toàn bộ tuần trong{' '}
-                    <strong className="text-[#1A3A5C]">
-                      {activeGlobalMonthKey ? `T${activeGlobalMonthKey}` : 'kỳ lọc'}
-                    </strong>
+                    Tổng hợp 2 sheet Admin &amp; CTV
                   </span>
                   <button
                     type="button"
@@ -1335,14 +1532,14 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                 </div>
               </div>
 
-              {/* 4. Phân loại vi phạm: Admin vs CTV (dựa theo lịch nghỉ cố định của Admin tại 19 cơ sở) */}
+              {/* 4. Phân loại vi phạm: 2 Sheet Admin vs CTV */}
               <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50/40 shadow-2xs flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#1A3A5C]">
-                    4. Phân loại Admin &amp; CTV
+                    4. Dữ liệu từ 2 Sheet
                   </span>
                   <span className="px-1.5 py-0.5 rounded bg-sky-200/70 text-[#1A3A5C] text-[10px] font-bold font-mono shrink-0">
-                    {activeGlobalMonthKey ? `Tháng ${activeGlobalMonthKey}` : 'Tất cả tháng'}
+                    {activeGlobalMonthKey ? `Tháng ${activeGlobalMonthKey}` : 'Kỳ lọc'}
                   </span>
                 </div>
 
@@ -1355,8 +1552,8 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                           <span className="px-1.5 py-0.5 rounded bg-[#1B5EA6] text-white text-[9.5px] font-extrabold font-mono shrink-0">
                             ADMIN
                           </span>
-                          <span className="text-[11px] font-semibold text-slate-600 font-mono">
-                            ({adminCtvStats.adminPercent.toFixed(0)}%)
+                          <span className="text-[10.5px] font-semibold text-slate-600 font-mono">
+                            {adminCtvStats.adminRowsCount} CS ({adminCtvStats.adminPercent.toFixed(0)}%)
                           </span>
                         </div>
                         <span className="text-sm font-extrabold text-[#1A3A5C] font-mono tabular-nums">
@@ -1380,8 +1577,8 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                           <span className="px-1.5 py-0.5 rounded bg-purple-700 text-white text-[9.5px] font-extrabold font-mono shrink-0">
                             CTV
                           </span>
-                          <span className="text-[11px] font-semibold text-slate-600 font-mono">
-                            ({adminCtvStats.ctvPercent.toFixed(0)}%)
+                          <span className="text-[10.5px] font-semibold text-slate-600 font-mono">
+                            {adminCtvStats.ctvRowsCount} CS ({adminCtvStats.ctvPercent.toFixed(0)}%)
                           </span>
                         </div>
                         <span className="text-sm font-extrabold text-purple-900 font-mono tabular-nums">
@@ -1407,20 +1604,20 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
 
                 <div className="pt-2 border-t border-sky-200/70 text-[10.5px] flex items-center justify-between gap-2">
                   <span className="text-slate-600 truncate">
-                    Tổng <strong className="text-[#1A3A5C] font-mono">{adminCtvStats.totalClassified}</strong> lượt theo lịch nghỉ
+                    Tổng <strong className="text-[#1A3A5C] font-mono">{adminCtvStats.totalClassified}</strong> lượt từ 2 sheet
                   </span>
                   <button
                     type="button"
-                    onClick={() => setIsScheduleModalOpen(true)}
+                    onClick={() => setActiveAggTab('staff')}
                     className="font-bold text-[#1B5EA6] hover:underline shrink-0 cursor-pointer"
                   >
-                    Lịch nghỉ ({adminSchedule.length} CS)
+                    Chi tiết ({adminCtvStats.byFacility.length} CS)
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* 4 Aggregation Dimensions */}
+            {/* 6 Aggregation Dimensions */}
             <div className="border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-3 py-2 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1428,7 +1625,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                     Tổng hợp theo chiều dữ liệu
                   </span>
                   <span className="text-[11px] font-medium text-slate-500">
-                    (Toàn bộ {records.length} hồ sơ trong sheet • Không lọc theo ngày)
+                    (Từ 2 sheet Admin &amp; CTV: {monthScopedRecords.length}/{records.length} hồ sơ)
                   </span>
                 </div>
                 <div className="inline-flex flex-wrap rounded-lg bg-white p-0.5 border border-slate-200 gap-0.5">
@@ -1513,20 +1710,25 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                     <thead className="bg-slate-50 text-slate-600 uppercase font-semibold border-b border-slate-200">
                       <tr>
                         <th className="p-2.5">Tuần</th>
-                        <th className="p-2.5 text-center">Tổng cơ sở</th>
+                        <th className="p-2.5 text-center">Hồ sơ (A / C)</th>
                         <th className="p-2.5 text-center text-rose-700">Chưa xử lý</th>
                         <th className="p-2.5 text-center text-amber-700">Chờ QLCL</th>
                         <th className="p-2.5 text-center text-emerald-700">Đã đóng</th>
                         <th className="p-2.5 text-center text-[#1B5EA6]">Hết cảnh báo</th>
                         <th className="p-2.5 text-center">Ngày KCO / Ảnh thiếu</th>
-                        <th className="p-2.5 text-center">Google Sheet</th>
+                        <th className="p-2.5 text-center">Mở 2 Sheet</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {byWeekAgg.map(w => (
                         <tr key={w.key} className="hover:bg-slate-50/80">
                           <td className="p-2.5 font-semibold text-[#1A3A5C]">{w.label}</td>
-                          <td className="p-2.5 text-center font-mono">{w.total}</td>
+                          <td className="p-2.5 text-center font-mono">
+                            <span className="font-bold text-[#1A3A5C]">{w.total}</span>
+                            <span className="text-[10px] text-slate-500 ml-1">
+                              ({w.adminCount}A / {w.ctvCount}C)
+                            </span>
+                          </td>
                           <td className="p-2.5 text-center font-mono font-bold text-rose-700">
                             {w.unhandled}
                           </td>
@@ -1541,17 +1743,30 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                             {w.totalNoCheckoutDays} ngày / {w.totalMissingImages} ảnh
                           </td>
                           <td className="p-2.5 text-center">
-                            {isSafeSpreadsheetUrl(w.tabUrl) && (
-                              <a
-                                href={w.tabUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[#1B5EA6] hover:underline font-semibold"
-                              >
-                                <span>Mở tab</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
+                            <div className="inline-flex items-center gap-2">
+                              {isSafeSpreadsheetUrl(w.adminTabUrl) && (
+                                <a
+                                  href={w.adminTabUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-[#1B5EA6] hover:underline font-semibold"
+                                >
+                                  <span>Admin</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                              {isSafeSpreadsheetUrl(w.ctvTabUrl) && (
+                                <a
+                                  href={w.ctvTabUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-purple-700 hover:underline font-semibold"
+                                >
+                                  <span>CTV</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1567,6 +1782,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                         <th className="p-2.5 text-center text-rose-700">Lượt Không check out</th>
                         <th className="p-2.5 text-center text-amber-700">Lượt Thiếu ảnh</th>
                         <th className="p-2.5 text-center">Số ảnh thiếu</th>
+                        <th className="p-2.5 text-center">Admin / CTV</th>
                         <th className="p-2.5 text-center text-[#1A3A5C]">Tổng lượt vi phạm</th>
                         <th className="p-2.5 text-center">Xếp hạng</th>
                       </tr>
@@ -1592,6 +1808,11 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                           </td>
                           <td className="p-2.5 text-center font-mono text-slate-600">
                             {w.sheetMissingImagesSum}
+                          </td>
+                          <td className="p-2.5 text-center font-mono text-[10.5px]">
+                            <span className="text-[#1B5EA6] font-semibold">{w.adminTotal}A</span>
+                            <span className="text-slate-400"> / </span>
+                            <span className="text-purple-700 font-semibold">{w.ctvTotal}C</span>
                           </td>
                           <td className="p-2.5 text-center font-mono font-extrabold text-[#1A3A5C]">
                             {w.totalViolations}
@@ -1622,7 +1843,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                     <thead className="bg-slate-50 text-slate-600 uppercase font-semibold border-b border-slate-200">
                       <tr>
                         <th className="p-2.5">Cơ sở</th>
-                        <th className="p-2.5 text-center">Tổng tuần vi phạm</th>
+                        <th className="p-2.5 text-center">Hồ sơ 2 sheet (A / C)</th>
                         <th className="p-2.5 text-center text-rose-700">Tồn chưa xử lý</th>
                         <th className="p-2.5 text-center">Lũy kế KCO / Thiếu ảnh</th>
                       </tr>
@@ -1631,9 +1852,19 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                       {byFacilityAgg.map(f => (
                         <tr key={f.coSo} className="hover:bg-slate-50/80">
                           <td className="p-2.5 font-semibold text-slate-800">{f.coSo}</td>
-                          <td className="p-2.5 text-center font-mono">{f.total}</td>
+                          <td className="p-2.5 text-center font-mono">
+                            <span className="font-bold text-[#1A3A5C]">{f.total}</span>
+                            <span className="text-[10px] text-slate-500 ml-1">
+                              ({f.adminCount}A / {f.ctvCount}C)
+                            </span>
+                          </td>
                           <td className="p-2.5 text-center font-mono font-bold text-rose-700">
                             {f.unhandled}
+                            {f.unhandled > 0 && (
+                              <span className="text-[10px] font-normal text-slate-500 ml-1">
+                                ({f.unhandledAdmin}A/{f.unhandledCtv}C)
+                              </span>
+                            )}
                           </td>
                           <td className="p-2.5 text-center font-mono text-slate-600">
                             {f.totalNoCheckoutDays} ngày / {f.totalMissingImages} ảnh
@@ -1649,7 +1880,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                     <thead className="bg-slate-50 text-slate-600 uppercase font-semibold border-b border-slate-200">
                       <tr>
                         <th className="p-2.5">Phương án xử lý</th>
-                        <th className="p-2.5 text-center">Tổng hồ sơ</th>
+                        <th className="p-2.5 text-center">Tổng (A / C)</th>
                         <th className="p-2.5 text-center text-rose-700">Chưa xử lý</th>
                         <th className="p-2.5 text-center text-amber-700">Chờ QLCL xác nhận</th>
                         <th className="p-2.5 text-center text-emerald-700">Đã đóng</th>
@@ -1660,7 +1891,12 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                       {byMethodAgg.map(m => (
                         <tr key={m.method} className="hover:bg-slate-50/80">
                           <td className="p-2.5 font-semibold text-slate-800">{m.method}</td>
-                          <td className="p-2.5 text-center font-mono">{m.total}</td>
+                          <td className="p-2.5 text-center font-mono">
+                            <span className="font-bold">{m.total}</span>
+                            <span className="text-[10px] text-slate-500 ml-1">
+                              ({m.adminCount}A/{m.ctvCount}C)
+                            </span>
+                          </td>
                           <td className="p-2.5 text-center font-mono font-bold text-rose-700">
                             {m.unhandled}
                           </td>
@@ -1682,7 +1918,7 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                     <thead className="bg-slate-50 text-slate-600 uppercase font-semibold border-b border-slate-200">
                       <tr>
                         <th className="p-2.5">Trạng thái xử lý</th>
-                        <th className="p-2.5 text-center">Số hồ sơ</th>
+                        <th className="p-2.5 text-center">Tổng hồ sơ (A / C)</th>
                         <th className="p-2.5 text-center">Tỷ lệ %</th>
                       </tr>
                     </thead>
@@ -1698,6 +1934,9 @@ export const WeeklyTrackingPart3Panel: React.FC<WeeklyTrackingPart3PanelProps> =
                           </td>
                           <td className="p-2.5 text-center font-mono font-bold text-slate-800">
                             {s.count}
+                            <span className="text-[10px] font-normal text-slate-500 ml-1.5">
+                              ({s.adminCount} Admin / {s.ctvCount} CTV)
+                            </span>
                           </td>
                           <td className="p-2.5 text-center font-mono text-slate-600">
                             {s.percent}%
