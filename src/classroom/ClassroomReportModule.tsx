@@ -204,27 +204,31 @@ export const ClassroomReportModule: React.FC<ClassroomReportModuleProps> = ({ on
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[600px] bg-slate-900/90 text-white rounded-2xl p-8 space-y-4 shadow-xl">
-        <RefreshCw className="w-10 h-10 animate-spin text-[#3EA8E0]" />
-        <h3 className="text-lg font-bold">Đang tải Báo Cáo Lớp Học & Điều Phối Ca Dạy...</h3>
-        <p className="text-sm text-slate-400">Đang khởi tạo 20 Sheet điều phối CLB Cờ Vua Sài Gòn</p>
+      <div className="flex flex-col items-center justify-center min-h-[420px] bg-white text-slate-900 rounded-2xl border border-slate-200/90 p-8 space-y-3 shadow-xs">
+        <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-center">
+          <RefreshCw className="w-6 h-6 animate-spin text-[#1B5EA6]" />
+        </div>
+        <h3 className="text-base font-bold text-slate-900">Đang tải Báo Cáo Lớp Học &amp; Điều Phối Ca Dạy...</h3>
+        <p className="text-sm text-slate-500">Đang khởi tạo 20 Sheet điều phối CLB Cờ Vua Sài Gòn</p>
       </div>
     );
   }
 
   if (!data || Object.keys(data.sheets || {}).length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[500px] bg-[#0d1b2a] text-white rounded-2xl p-8 space-y-4 shadow-xl text-center border border-slate-700/60">
-        <RefreshCw className="w-12 h-12 text-[#3EA8E0]" />
-        <h3 className="text-lg font-bold">Đang chuẩn bị dữ liệu lớp học</h3>
-        <p className="text-sm text-slate-400 max-w-md">
+      <div className="flex flex-col items-center justify-center min-h-[420px] bg-white text-slate-900 rounded-2xl p-8 space-y-4 shadow-xs text-center border border-slate-200/90">
+        <div className="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-center">
+          <RefreshCw className="w-6 h-6 text-[#1B5EA6]" />
+        </div>
+        <h3 className="text-base font-bold text-slate-900">Đang chuẩn bị dữ liệu lớp học</h3>
+        <p className="text-sm text-slate-500 max-w-md">
           Chưa nhận được phản hồi dữ liệu ban đầu. Vui lòng nhấn nút bên dưới để tải trực tiếp từ Google Sheets.
         </p>
         <button
           type="button"
           onClick={handleLiveSync}
           disabled={isSyncing}
-          className="px-5 py-2.5 bg-[#4CAF8A] hover:bg-[#439c7a] text-slate-900 font-bold rounded-xl transition-all shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-50"
+          className="px-5 py-2.5 bg-[#1B5EA6] hover:bg-[#1A3A5C] text-white font-semibold text-sm rounded-xl transition-all shadow-xs flex items-center gap-2 cursor-pointer disabled:opacity-50"
         >
           <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
           <span>{isSyncing ? 'Đang tải dữ liệu...' : 'Tải lại dữ liệu Google Sheets'}</span>
@@ -234,37 +238,37 @@ export const ClassroomReportModule: React.FC<ClassroomReportModuleProps> = ({ on
   }
 
   return (
-    <div className="w-full min-h-screen bg-[#0d1b2a] text-slate-100 rounded-2xl overflow-hidden shadow-2xl border border-slate-700/60 flex flex-col font-sans">
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-[#1A3A5C]/95 backdrop-blur-md border-b border-[#1B5EA6]/60 px-4 md:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-md">
-        <div className="flex items-center gap-3">
+    <div className="w-full space-y-5 font-sans text-slate-900">
+      {/* Sub-Navigation Card Header */}
+      <header className="bg-white border border-slate-200/90 rounded-2xl px-4 sm:px-5 py-4 flex flex-wrap items-center justify-between gap-3.5 shadow-xs">
+        <div className="flex items-center gap-3 min-w-0">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="p-2 rounded-xl bg-[#0d1b2a]/60 hover:bg-[#1B5EA6] text-slate-300 hover:text-white border border-[#1B5EA6]/60 transition-all flex items-center gap-1.5 text-xs font-semibold cursor-pointer shadow-sm"
+              className="px-2.5 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200 transition-all flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
               title="Quay lại Báo Cáo Camera & Chất Lượng Giảng Dạy"
             >
-              <ArrowLeft className="w-4 h-4 text-[#3EA8E0]" />
+              <ArrowLeft className="w-4 h-4 text-[#1B5EA6]" />
               <span className="hidden sm:inline">Quay lại</span>
             </button>
           )}
 
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1B5EA6] to-[#3EA8E0] flex items-center justify-center shadow-md shadow-[#1B5EA6]/40 shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#1B5EA6] flex items-center justify-center shadow-xs shrink-0">
             <BookOpen className="w-5 h-5 text-white" />
           </div>
 
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="font-extrabold text-base md:text-lg text-white tracking-wide">
-                BÁO CÁO LỚP HỌC & ĐIỀU PHỐI CA DẠY
+              <h1 className="font-bold text-sm sm:text-base text-slate-900 tracking-tight">
+                Báo cáo lớp học &amp; điều phối ca dạy
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#4CAF8A]/20 text-[#4CAF8A] border border-[#4CAF8A]/40 uppercase tracking-wider">
-                BAO-CAO-LOP-HOC
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                20 Sheets • Live Sync
               </span>
             </div>
-            <p className="text-xs text-slate-300 hidden sm:block">
-              Hệ thống điều phối 20 sheet, lịch ca dạy, trực ban &amp; danh bạ giáo viên CLB Cờ Vua Sài Gòn
+            <p className="text-xs text-slate-500 hidden sm:block truncate mt-0.5">
+              Hệ thống điều phối lịch ca dạy, trực ban &amp; danh bạ giáo viên CLB Cờ Vua Sài Gòn
             </p>
           </div>
         </div>
@@ -272,43 +276,43 @@ export const ClassroomReportModule: React.FC<ClassroomReportModuleProps> = ({ on
         {/* View Switcher Tabs & Links */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Main Views Tabs */}
-          <div className="bg-[#0d1b2a]/70 p-1 rounded-xl border border-[#1B5EA6]/60 flex items-center gap-1 shadow-inner">
+          <div className="bg-slate-100 p-1 rounded-xl border border-slate-200/80 flex items-center gap-1">
             <button
               type="button"
               onClick={() => setExtraView('schedule')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 extraView === 'schedule'
-                  ? 'bg-[#1B5EA6] text-white shadow-md shadow-[#1B5EA6]/50'
-                  : 'text-slate-300 hover:text-white hover:bg-[#1A3A5C]'
+                  ? 'bg-white text-[#1B5EA6] shadow-xs border border-slate-200/80 font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
-              <Clock className="w-3.5 h-3.5 text-[#3EA8E0]" />
+              <Clock className="w-3.5 h-3.5" />
               <span>Biểu Đồ Ca Dạy</span>
             </button>
 
             <button
               type="button"
               onClick={() => setExtraView('teachers')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 extraView === 'teachers'
-                  ? 'bg-[#1B5EA6] text-white shadow-md shadow-[#1B5EA6]/50'
-                  : 'text-slate-300 hover:text-white hover:bg-[#1A3A5C]'
+                  ? 'bg-white text-[#1B5EA6] shadow-xs border border-slate-200/80 font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
-              <Users className="w-3.5 h-3.5 text-[#F9C846]" />
+              <Users className="w-3.5 h-3.5" />
               <span>Danh Bạ 466 GV</span>
             </button>
 
             <button
               type="button"
               onClick={() => setExtraView('duty')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 extraView === 'duty'
-                  ? 'bg-[#1B5EA6] text-white shadow-md shadow-[#1B5EA6]/50'
-                  : 'text-slate-300 hover:text-white hover:bg-[#1A3A5C]'
+                  ? 'bg-white text-[#1B5EA6] shadow-xs border border-slate-200/80 font-bold'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
-              <Calendar className="w-3.5 h-3.5 text-[#4CAF8A]" />
+              <Calendar className="w-3.5 h-3.5" />
               <span>Trực Ban Tuần</span>
             </button>
           </div>
@@ -318,7 +322,7 @@ export const ClassroomReportModule: React.FC<ClassroomReportModuleProps> = ({ on
             type="button"
             onClick={handleLiveSync}
             disabled={isSyncing}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#4CAF8A] hover:bg-[#439c7a] active:scale-95 text-slate-900 text-xs font-bold rounded-xl transition-all shadow-md shadow-[#4CAF8A]/20 cursor-pointer disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1B5EA6] hover:bg-[#1A3A5C] active:scale-[0.98] text-white text-xs font-semibold rounded-xl transition-all shadow-xs cursor-pointer disabled:opacity-50"
             title="Đồng bộ lại dữ liệu tức thì từ Google Sheets"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
@@ -330,10 +334,10 @@ export const ClassroomReportModule: React.FC<ClassroomReportModuleProps> = ({ on
             href={GITHUB_REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-bold rounded-xl border border-slate-600 transition-all shadow-sm cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-semibold rounded-xl border border-slate-200 transition-all shadow-xs cursor-pointer"
             title="Mở kho mã nguồn báo cáo trên GitHub"
           >
-            <Github className="w-3.5 h-3.5 text-violet-400" />
+            <Github className="w-3.5 h-3.5 text-slate-600" />
             <span className="hidden md:inline">GitHub</span>
             <ExternalLink className="w-3 h-3 text-slate-400" />
           </a>
@@ -343,193 +347,192 @@ export const ClassroomReportModule: React.FC<ClassroomReportModuleProps> = ({ on
             href={GOOGLE_SHEET_SOURCE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1A3A5C] hover:bg-[#1B5EA6] text-slate-200 hover:text-white text-xs font-bold rounded-xl border border-[#1B5EA6]/60 transition-all shadow-sm cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 text-xs font-semibold rounded-xl border border-emerald-200 transition-all shadow-xs cursor-pointer"
             title="Mở Google Sheet gốc chứa 20 Tab điều phối"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-[#3EA8E0]" />
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
             <span className="hidden md:inline">Google Sheet</span>
-            <ExternalLink className="w-3 h-3 text-slate-400" />
+            <ExternalLink className="w-3 h-3 text-emerald-500" />
           </a>
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 md:px-6 py-6 space-y-6">
-        {/* 1. THANH LỌC CHỌN NGÀY */}
-        <section className="bg-[#1A3A5C] border border-[#1B5EA6]/60 rounded-2xl p-5 shadow-xl space-y-4">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-[#3EA8E0]" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Thanh lọc thứ ngày:
-                </h3>
-              </div>
-              <p className="text-xs text-slate-300">
-                Chọn nhanh các ngày trong tuần hoặc mở lịch tra cứu (ngày tự động đồng bộ theo link Google Sheet)
-              </p>
+      {/* 1. THANH LỌC CHỌN NGÀY */}
+      <section className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#1B5EA6]" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                Bộ lọc thứ ngày
+              </h3>
             </div>
+            <p className="text-xs text-slate-500">
+              Chọn nhanh các ngày trong tuần hoặc mở lịch tra cứu (ngày tự động đồng bộ theo link Google Sheet)
+            </p>
+          </div>
 
-            {/* Calendar Date Picker Dropdown & Fast Stepper */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <CalendarDatePicker
-                selectedDayId={selectedDayId}
-                onSelectDayId={(id) => {
-                  setSelectedDayId(id);
-                  if (extraView !== 'schedule') setExtraView('schedule');
+          {/* Calendar Date Picker Dropdown & Fast Stepper */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <CalendarDatePicker
+              selectedDayId={selectedDayId}
+              onSelectDayId={(id) => {
+                setSelectedDayId(id);
+                if (extraView !== 'schedule') setExtraView('schedule');
+              }}
+              daysConfig={daysConfig}
+            />
+
+            {/* Prev / Next buttons */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = daysConfig.findIndex((d) => d.id === selectedDayId);
+                  if (idx > 0) setSelectedDayId(daysConfig[idx - 1].id);
                 }}
-                daysConfig={daysConfig}
-              />
-
-              {/* Prev / Next buttons */}
-              <div className="flex items-center gap-1 bg-[#1A3A5C] p-1 rounded-xl border border-[#1B5EA6]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const idx = daysConfig.findIndex((d) => d.id === selectedDayId);
-                    if (idx > 0) setSelectedDayId(daysConfig[idx - 1].id);
-                  }}
-                  disabled={selectedDayId === daysConfig[0].id}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-[#1B5EA6]/40 text-slate-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer"
-                  title="Ngày trước"
-                >
-                  ‹ Trước
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const idx = daysConfig.findIndex((d) => d.id === selectedDayId);
-                    if (idx < daysConfig.length - 1) setSelectedDayId(daysConfig[idx + 1].id);
-                  }}
-                  disabled={selectedDayId === daysConfig[daysConfig.length - 1].id}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-[#1B5EA6]/40 text-slate-200 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer"
-                  title="Ngày kế tiếp"
-                >
-                  Sau ›
-                </button>
-              </div>
+                disabled={selectedDayId === daysConfig[0].id}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold hover:bg-white text-slate-700 hover:text-[#1B5EA6] disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
+                title="Ngày trước"
+              >
+                ‹ Trước
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = daysConfig.findIndex((d) => d.id === selectedDayId);
+                  if (idx < daysConfig.length - 1) setSelectedDayId(daysConfig[idx + 1].id);
+                }}
+                disabled={selectedDayId === daysConfig[daysConfig.length - 1].id}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold hover:bg-white text-slate-700 hover:text-[#1B5EA6] disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
+                title="Ngày kế tiếp"
+              >
+                Sau ›
+              </button>
             </div>
           </div>
+        </div>
 
-          {/* Quick-day chips */}
-          <div className="pt-3 border-t border-[#1B5EA6]/30 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-slate-300 mr-1">Chọn nhanh:</span>
-              {daysConfig.map((day) => {
-                const isSelected = selectedDayId === day.id;
-                return (
-                  <button
-                    key={day.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedDayId(day.id);
-                      if (extraView !== 'schedule') setExtraView('schedule');
-                    }}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs transition-all font-semibold border cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#1B5EA6] text-white font-bold border-[#3EA8E0] shadow-md shadow-[#1B5EA6]/40 scale-102'
-                        : 'bg-[#1A3A5C] hover:bg-[#1B5EA6]/30 text-slate-300 hover:text-white border-[#1B5EA6]/50'
-                    }`}
-                  >
-                    <span>{day.name}</span>
-                    <span className="ml-1 text-[11px] opacity-90 font-mono">({day.date})</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-1.5 text-xs text-slate-300 bg-[#1A3A5C] px-3 py-1.5 rounded-xl border border-[#1B5EA6]/50">
-              <span className="w-2 h-2 rounded-full bg-[#4CAF8A] shrink-0" />
-              <span>Link Sheet tự động • Cập nhật lúc {lastSyncTime}</span>
-            </div>
+        {/* Quick-day chips */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500 mr-1">Chọn nhanh:</span>
+            {daysConfig.map((day) => {
+              const isSelected = selectedDayId === day.id;
+              return (
+                <button
+                  key={day.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDayId(day.id);
+                    if (extraView !== 'schedule') setExtraView('schedule');
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs transition-all font-semibold border cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#1B5EA6] text-white font-bold border-[#1B5EA6] shadow-xs'
+                      : 'bg-slate-50 hover:bg-sky-50 text-slate-700 hover:text-[#1B5EA6] border-slate-200 hover:border-sky-200'
+                  }`}
+                >
+                  <span>{day.name}</span>
+                  <span className={`ml-1 text-[11px] font-mono ${isSelected ? 'text-sky-100' : 'text-slate-400'}`}>
+                    ({day.date})
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Ô CẢNH BÁO THAY ĐỔI NGƯỜI THEO NGÀY */}
-          <TeacherChangeAlertBox
-            changes={teacherChanges}
-            selectedDayId={selectedDayId}
-            selectedDayName={selectedDayConfig.name}
-            selectedDayDate={selectedDayConfig.date}
-            selectedDayFullDate={selectedDayConfig.fullDateStr}
-            onClearDayChanges={(dayId) => {
-              const filtered = teacherChanges.filter((c) => c.dayId !== dayId);
-              setTeacherChanges(filtered);
-              saveTeacherChanges(filtered);
-            }}
-            onClearSingleChange={(changeId) => {
-              const filtered = teacherChanges.filter((c) => c.id !== changeId);
-              setTeacherChanges(filtered);
-              saveTeacherChanges(filtered);
-            }}
+          <div className="flex items-center gap-1.5 text-xs text-slate-600 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200/80">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            <span>Cập nhật lúc {lastSyncTime}</span>
+          </div>
+        </div>
+
+        {/* Ô CẢNH BÁO THAY ĐỔI NGƯỜI THEO NGÀY */}
+        <TeacherChangeAlertBox
+          changes={teacherChanges}
+          selectedDayId={selectedDayId}
+          selectedDayName={selectedDayConfig.name}
+          selectedDayDate={selectedDayConfig.date}
+          selectedDayFullDate={selectedDayConfig.fullDateStr}
+          onClearDayChanges={(dayId) => {
+            const filtered = teacherChanges.filter((c) => c.dayId !== dayId);
+            setTeacherChanges(filtered);
+            saveTeacherChanges(filtered);
+          }}
+          onClearSingleChange={(changeId) => {
+            const filtered = teacherChanges.filter((c) => c.id !== changeId);
+            setTeacherChanges(filtered);
+            saveTeacherChanges(filtered);
+          }}
+        />
+      </section>
+
+      {/* THỐNG KÊ SỐ CƠ SỞ HOẠT ĐỘNG TRÊN TỔNG SỐ CƠ SỞ THEO NGÀY */}
+      {data && (
+        <DayActiveCampusesStats
+          data={data}
+          daysConfig={daysConfig}
+          selectedDayId={selectedDayId}
+        />
+      )}
+
+      {extraView === 'schedule' ? (
+        /* BIỂU ĐỒ PHÂN BỔ GIÁO VIÊN THEO KHUNG GIỜ */
+        <section>
+          <TeacherHoursChart
+            timeSlotsData={processedStats.timeSlotsData}
+            dayName={`${selectedDayConfig.name} (${selectedDayConfig.date})`}
+            allCampuses={processedStats.allCampusesInDay}
           />
         </section>
-
-        {/* THỐNG KÊ SỐ CƠ SỞ HOẠT ĐỘNG TRÊN TỔNG SỐ CƠ SỞ THEO NGÀY */}
-        {data && (
-          <DayActiveCampusesStats
-            data={data}
-            daysConfig={daysConfig}
-            selectedDayId={selectedDayId}
-          />
-        )}
-
-        {extraView === 'schedule' ? (
-          /* BIỂU ĐỒ PHÂN BỔ GIÁO VIÊN THEO KHUNG GIỜ */
-          <section>
-            <TeacherHoursChart
-              timeSlotsData={processedStats.timeSlotsData}
-              dayName={`${selectedDayConfig.name} (${selectedDayConfig.date})`}
-              allCampuses={processedStats.allCampusesInDay}
-            />
-          </section>
-        ) : extraView === 'teachers' ? (
-          /* Danh bạ 466 Giáo viên */
-          <section>
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h2 className="text-xl font-bold text-white">Danh bạ Giáo viên Toàn Hệ Thống</h2>
-                <p className="text-xs text-slate-400">Tra cứu nhanh họ tên, bậc chuyên môn, phân loại môn Cờ / Vẽ, SĐT và Email</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setExtraView('schedule')}
-                className="text-xs bg-[#1A3A5C] hover:bg-[#1B5EA6]/40 text-[#3EA8E0] px-3 py-1.5 rounded-lg border border-[#1B5EA6]/50 transition-colors cursor-pointer"
-              >
-                Quay lại Biểu đồ
-              </button>
+      ) : extraView === 'teachers' ? (
+        /* Danh bạ 466 Giáo viên */
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200/90 rounded-2xl px-5 py-4 shadow-xs">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">Danh bạ Giáo viên Toàn Hệ Thống</h2>
+              <p className="text-xs text-slate-500">Tra cứu nhanh họ tên, bậc chuyên môn, phân loại môn Cờ / Vẽ, SĐT và Email</p>
             </div>
-            {data && <TeacherListView sheet={data.sheets['492309054']} />}
-          </section>
-        ) : (
-          /* Trực ban theo tuần */
-          <section>
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h2 className="text-xl font-bold text-white">Lịch Trực Ban Tuần &amp; Bổ Sung Nhân Sự</h2>
-                <p className="text-xs text-slate-400">Thông tin ca trực ban toàn bộ các cơ sở trong tuần</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setExtraView('schedule')}
-                className="text-xs bg-[#1A3A5C] hover:bg-[#1B5EA6]/40 text-[#3EA8E0] px-3 py-1.5 rounded-lg border border-[#1B5EA6]/50 transition-colors cursor-pointer"
-              >
-                Quay lại Biểu đồ
-              </button>
+            <button
+              type="button"
+              onClick={() => setExtraView('schedule')}
+              className="text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-[#1B5EA6] px-3.5 py-2 rounded-xl border border-sky-200 transition-colors cursor-pointer"
+            >
+              Quay lại Biểu đồ
+            </button>
+          </div>
+          {data && <TeacherListView sheet={data.sheets['492309054']} />}
+        </section>
+      ) : (
+        /* Trực ban theo tuần */
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200/90 rounded-2xl px-5 py-4 shadow-xs">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">Lịch Trực Ban Tuần &amp; Bổ Sung Nhân Sự</h2>
+              <p className="text-xs text-slate-500">Thông tin ca trực ban toàn bộ các cơ sở trong tuần</p>
             </div>
-            {data && <DutyWeeklyView sheet={data.sheets['467135540']} />}
-          </section>
-        )}
-      </main>
+            <button
+              type="button"
+              onClick={() => setExtraView('schedule')}
+              className="text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-[#1B5EA6] px-3.5 py-2 rounded-xl border border-sky-200 transition-colors cursor-pointer"
+            >
+              Quay lại Biểu đồ
+            </button>
+          </div>
+          {data && <DutyWeeklyView sheet={data.sheets['467135540']} />}
+        </section>
+      )}
 
       {/* Footer */}
-      <footer className="mt-auto border-t border-[#1B5EA6]/30 bg-[#1A3A5C]/60 py-4 px-4 md:px-8 text-center text-xs text-slate-400 flex flex-wrap items-center justify-between gap-3">
+      <footer className="bg-white border border-slate-200/90 rounded-2xl py-3.5 px-5 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <span>Hệ thống Điều phối Lớp học &amp; Giáo viên Cờ Vua Sài Gòn • Dữ liệu tự động cập nhật từ Google Sheets</span>
         <div className="flex items-center gap-3">
           <a
             href={GITHUB_REPO_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className="hover:text-white transition-colors flex items-center gap-1"
+            className="hover:text-[#1B5EA6] transition-colors flex items-center gap-1 font-medium"
           >
             <Github className="w-3.5 h-3.5" />
             <span>Kho GitHub BAO-CAO-LOP-HOC</span>

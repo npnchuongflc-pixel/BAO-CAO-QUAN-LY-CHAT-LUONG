@@ -81,7 +81,8 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
     return getFacilityDayTargetConfig(selectedFacility);
   }, [selectedFacility]);
 
-  const hasDifferentTargets = targetConfig.weekday !== targetConfig.weekend;
+  const hasDifferentTargets =
+    targetConfig.weekday !== targetConfig.weekend || Boolean(targetConfig.byWeekday);
 
   // Count photos in a link string (urls separated by comma, space or newline)
   const countPhotosInReport = (linkAnh?: string): number => {
@@ -243,20 +244,24 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
   }, [dailyData, metric]);
 
   const roundedMax = useMemo(() => {
-    const rawMax = Math.max(highestVal, targetConfig.weekday, targetConfig.weekend, 1);
+    const weekdayOverrides = targetConfig.byWeekday
+      ? (Object.values(targetConfig.byWeekday).filter((v): v is number => typeof v === 'number'))
+      : [];
+    const rawMax = Math.max(highestVal, targetConfig.weekday, targetConfig.weekend, ...weekdayOverrides, 1);
     // Add 20% breathing room on top
     return Math.max(Math.ceil(rawMax * 1.25), 4);
   }, [highestVal, targetConfig]);
 
-  // Stepped target path across daily columns (jumps on weekends, steps down on weekdays)
+  // Stepped target path across daily columns (jumps on weekends, steps down on weekdays & special day overrides)
   const steppedPathD = useMemo(() => {
     if (dailyData.length === 0) return '';
     const totalDays = dailyData.length;
     const colWidthPct = 100 / totalDays;
 
     return dailyData.map((d, idx) => {
-      const isWk = isWeekendDay(d.rawDate);
-      const target = isWk ? targetConfig.weekend : targetConfig.weekday;
+      const target = selectedFacility === 'all'
+        ? getTotalDailyTargetAllFacilities(d.rawDate)
+        : getFacilityDailyTarget(selectedFacility, d.rawDate);
       const yPct = ((roundedMax - target) / roundedMax) * 100;
       const x1 = idx * colWidthPct;
       const x2 = (idx + 1) * colWidthPct;
@@ -267,7 +272,7 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
         return `L ${x1} ${yPct} L ${x2} ${yPct}`;
       }
     }).join(' ');
-  }, [dailyData, targetConfig, roundedMax]);
+  }, [dailyData, selectedFacility, roundedMax]);
 
   // Clean Y-axis ticks
   const ticks = useMemo(() => {
@@ -327,6 +332,7 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
         facName,
         weekdayTarget: dayCfg.weekday,
         weekendTarget: dayCfg.weekend,
+        note: dayCfg.note,
         targetPeriod,
         performed,
         missing,
@@ -393,10 +399,10 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
               {/* Dynamic Target Badges based on Weekday / Weekend */}
               <div className="flex items-center gap-2 flex-wrap text-xs pt-1">
                 <span className="text-slate-500 font-medium">Quy định chụp ảnh:</span>
-                {!hasDifferentTargets ? (
+                {targetConfig.weekday === targetConfig.weekend ? (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-800 font-bold font-mono text-xs">
                     <span className="w-2 h-2 rounded-full bg-rose-500" />
-                    {targetConfig.weekday} {metric === 'photos' ? 'ảnh' : 'lượt'}/ngày (Cả tuần)
+                    {targetConfig.weekday} {metric === 'photos' ? 'ảnh' : 'lượt'}/ngày (Mặc định)
                   </span>
                 ) : (
                   <>
@@ -409,6 +415,11 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
                       T7, CN: {targetConfig.weekend} {metric === 'photos' ? 'ảnh' : 'lượt'}/ngày
                     </span>
                   </>
+                )}
+                {targetConfig.note && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-xs">
+                    {targetConfig.note}
+                  </span>
                 )}
                 <button
                   onClick={() => setShowTargetModal(true)}
@@ -545,7 +556,7 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
                     )}
 
                     {/* Weekend Reference Line (T7 & CN) */}
-                    {targetConfig.weekend <= roundedMax && (
+                    {targetConfig.weekend !== targetConfig.weekday && targetConfig.weekend <= roundedMax && (
                       <div
                         className="absolute left-0 right-0 border-b border-dashed border-purple-500/70 z-10 flex items-center justify-end pointer-events-auto"
                         style={{ top: `${((roundedMax - targetConfig.weekend) / roundedMax) * 100}%` }}
@@ -576,7 +587,9 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
                   const val = metric === 'photos' ? d.photosCount : d.reportsCount;
                   const heightPercent = val > 0 ? (val / roundedMax) * 100 : 0;
                   const isWk = isWeekendDay(d.rawDate);
-                  const targetForDay = isWk ? targetConfig.weekend : targetConfig.weekday;
+                  const targetForDay = selectedFacility === 'all'
+                    ? getTotalDailyTargetAllFacilities(d.rawDate)
+                    : getFacilityDailyTarget(selectedFacility, d.rawDate);
                   const meetsTarget = val >= targetForDay;
                   const isHovered = hoveredDay?.rawDate === d.rawDate;
                   const isSelected = selectedDay?.rawDate === d.rawDate;
@@ -1094,11 +1107,15 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
                   </div>
                 </div>
 
-                {targetConfig.weekday !== targetConfig.weekend && (
+                {(targetConfig.weekday !== targetConfig.weekend || targetConfig.note) && (
                   <div className="text-xs bg-amber-50 border border-amber-200 rounded-xl p-3 text-amber-800 mb-4 flex items-start gap-2">
                     <span className="text-base leading-none">💡</span>
                     <span>
-                      <strong>Lưu ý:</strong> Do số lượng lớp trong tuần và cuối tuần khác nhau, quy định chụp kiểm tra của cơ sở này được điều chỉnh: <strong>{targetConfig.weekday} {metric === 'photos' ? 'ảnh' : 'lượt'}/ngày</strong> (T2 - T6) và <strong>{targetConfig.weekend} {metric === 'photos' ? 'ảnh' : 'lượt'}/ngày</strong> (T7, CN).
+                      <strong>Lưu ý:</strong>{' '}
+                      {targetConfig.weekday !== targetConfig.weekend
+                        ? <>Do số lượng lớp trong tuần và cuối tuần khác nhau, quy định chụp kiểm tra của cơ sở này được điều chỉnh: <strong>{targetConfig.weekday} {metric === 'photos' ? 'ảnh' : 'lượt'}/ngày</strong> (T2 - T6) và <strong>{targetConfig.weekend} {metric === 'photos' ? 'ảnh' : 'lượt'}/ngày</strong> (T7, CN).</>
+                        : <>Quy định mặc định: <strong>{targetConfig.weekday} {metric === 'photos' ? 'ảnh' : 'lượt'}/ngày</strong>.</>}
+                      {targetConfig.note && <> Riêng: <strong>{targetConfig.note}</strong>.</>}
                     </span>
                   </div>
                 )}
@@ -1187,7 +1204,10 @@ export const FacilityTimelineChart: React.FC<FacilityTimelineChartProps> = ({
                               {idx + 1}
                             </td>
                             <td className="py-2 px-3 font-semibold text-slate-900 group-hover:text-[#1B5EA6] transition-colors">
-                              {item.facName}
+                              <div>{item.facName}</div>
+                              {item.note && (
+                                <div className="text-[10px] font-medium text-amber-700 mt-0.5">{item.note}</div>
+                              )}
                             </td>
                             <td className="py-2 px-3 text-center font-mono font-bold text-rose-700 bg-rose-50/30">
                               {item.weekdayTarget} {metric === 'photos' ? 'ảnh' : 'lượt'}

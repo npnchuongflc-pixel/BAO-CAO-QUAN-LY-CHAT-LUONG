@@ -93,6 +93,7 @@ export const FacilityDetailReportsModal: React.FC<FacilityDetailReportsModalProp
                     {targetConfig.weekday === targetConfig.weekend
                       ? `Quy định: ${targetConfig.weekday} ảnh/ngày`
                       : `T2-T6: ${targetConfig.weekday} ảnh • T7-CN: ${targetConfig.weekend} ảnh`}
+                    {targetConfig.note ? ` • ${targetConfig.note}` : ''}
                   </span>
                 )}
               </div>
@@ -148,7 +149,7 @@ export const FacilityDetailReportsModal: React.FC<FacilityDetailReportsModalProp
           <div className="facility-modal-print-page-1">
             <PrintReportHeader
               title={facilityName === 'all' ? 'BÁO CÁO TOÀN DIỆN CÁC CƠ SỞ' : `BÁO CÁO CHI TIẾT CƠ SỞ: ${facilityName.toUpperCase()}`}
-              subtitle={`Hệ thống quản lý chất lượng cơ sở • ${targetConfig ? (targetConfig.weekday === targetConfig.weekend ? `Quy định ${targetConfig.weekday} ảnh/ngày` : `Quy định: T2-T6: ${targetConfig.weekday} ảnh • T7-CN: ${targetConfig.weekend} ảnh`) : ''}`}
+              subtitle={`Hệ thống quản lý chất lượng cơ sở • ${targetConfig ? `${targetConfig.weekday === targetConfig.weekend ? `Quy định ${targetConfig.weekday} ảnh/ngày` : `Quy định: T2-T6: ${targetConfig.weekday} ảnh • T7-CN: ${targetConfig.weekend} ảnh`}${targetConfig.note ? ` (${targetConfig.note})` : ''}` : ''}`}
               pageNumber="Trang 1/2"
               dateRange={filters.thang !== 'all' ? filters.thang : 'Tất cả các tháng'}
             />

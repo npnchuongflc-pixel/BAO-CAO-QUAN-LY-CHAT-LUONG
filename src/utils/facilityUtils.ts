@@ -54,8 +54,13 @@ export const FACILITY_DAY_TARGETS: Record<string, FacilityDayTarget> = {
   },
   'Cơ sở An Phú': { weekday: 9, weekend: 11 },
   'Cơ sở Thạnh Mỹ Lợi': { weekday: 8, weekend: 9 },
-  'Cơ sở Vinhomes': { weekday: 10, weekend: 13 },
-  'Cơ sở Gia Hòa': { weekday: 8, weekend: 8 },
+  'Cơ sở Vinhomes': { weekday: 7, weekend: 10 },
+  'Cơ sở Gia Hòa': {
+    weekday: 8,
+    weekend: 8,
+    byWeekday: { 5: 0 }, // Thứ 6: 0 ảnh
+    note: 'Thứ 6: 0 ảnh (Không có lớp)',
+  },
   'Cơ sở Tân Bình': {
     weekday: 7,
     weekend: 9,
@@ -73,9 +78,9 @@ export const FACILITY_DAY_TARGETS: Record<string, FacilityDayTarget> = {
     note: 'Thứ 6: 5 ảnh',
   },
   'Cơ sở Gigamall': { weekday: 7, weekend: 7 },
-  'Cơ sở Hà Đô': { weekday: 11, weekend: 13 },
-  'Cơ sở Moonlight': { weekday: 7, weekend: 9 },
-  'Cơ sở Nguyễn Duy Trinh': { weekday: 10, weekend: 10 },
+  'Cơ sở Hà Đô': { weekday: 9, weekend: 13 },
+  'Cơ sở Moonlight': { weekday: 5, weekend: 9 },
+  'Cơ sở Nguyễn Duy Trinh': { weekday: 9, weekend: 9 },
   'Cơ sở Richstar': { weekday: 7, weekend: 9 },
   'Cơ sở Phổ Quang': { weekday: 8, weekend: 8 },
   'Cơ sở RichMond': {
@@ -134,9 +139,9 @@ export const FACILITY_TARGET_DETAILS: Record<string, FacilityTargetDetail> = {
     ],
   },
   'Cơ sở Vinhomes': {
-    total: 10,
-    weekday: 10,
-    weekend: 13,
+    total: 7,
+    weekday: 7,
+    weekend: 10,
     items: [
       { label: 'Phòng cờ', count: 4 },
       { label: 'Máy lạnh cờ', count: 4 },
@@ -149,6 +154,7 @@ export const FACILITY_TARGET_DETAILS: Record<string, FacilityTargetDetail> = {
     total: 8,
     weekday: 8,
     weekend: 8,
+    note: 'Thứ 6: 0 ảnh (Không có lớp)',
     items: [
       { label: 'Phòng cờ', count: 2 },
       { label: 'Máy lạnh cờ', count: 2 },
@@ -250,8 +256,8 @@ export const FACILITY_TARGET_DETAILS: Record<string, FacilityTargetDetail> = {
     ],
   },
   'Cơ sở Hà Đô': {
-    total: 11,
-    weekday: 11,
+    total: 9,
+    weekday: 9,
     weekend: 13,
     items: [
       { label: 'Phòng cờ', count: 3 },
@@ -262,8 +268,8 @@ export const FACILITY_TARGET_DETAILS: Record<string, FacilityTargetDetail> = {
     ],
   },
   'Cơ sở Moonlight': {
-    total: 7,
-    weekday: 7,
+    total: 5,
+    weekday: 5,
     weekend: 9,
     items: [
       { label: 'Phòng cờ', count: 1 },
@@ -275,9 +281,9 @@ export const FACILITY_TARGET_DETAILS: Record<string, FacilityTargetDetail> = {
     ],
   },
   'Cơ sở Nguyễn Duy Trinh': {
-    total: 10,
-    weekday: 10,
-    weekend: 10,
+    total: 9,
+    weekday: 9,
+    weekend: 9,
     items: [
       { label: 'Phòng cờ', count: 2 },
       { label: 'Máy lạnh cờ', count: 2 },
@@ -410,7 +416,10 @@ export function isWeekendDay(dateInput?: string | Date): boolean {
 
 export function getFacilityDayTargetConfig(facilityName?: string): FacilityDayTarget {
   if (!facilityName || facilityName === 'all') {
-    return { weekday: 155, weekend: 186 };
+    return {
+      weekday: OFFICIAL_FACILITIES.reduce((sum, f) => sum + (FACILITY_DAY_TARGETS[f]?.weekday ?? 8), 0),
+      weekend: OFFICIAL_FACILITIES.reduce((sum, f) => sum + (FACILITY_DAY_TARGETS[f]?.weekend ?? 8), 0),
+    };
   }
   const norm = normalizeFacilityName(facilityName);
   if (FACILITY_DAY_TARGETS[norm]) return FACILITY_DAY_TARGETS[norm];

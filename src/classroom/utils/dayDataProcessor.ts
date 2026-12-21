@@ -529,71 +529,71 @@ export function processDayData(data: SpreadsheetData, dayConfig: DayConfig): Day
 
   const finalTotalStudents = (linkChessStudents + linkArtStudents) > 0 ? (linkChessStudents + linkArtStudents) : totalStudents;
 
-  // Xây dựng danh sách thống kê bậc giáo viên cho ngày đang chọn - Sử dụng 7 màu chính thức
+  // Xây dựng danh sách thống kê bậc giáo viên cho ngày đang chọn - Giao diện sáng đồng bộ
   const rankOrder = [
     {
       rank: 'Bậc 01',
       label: 'Bậc 01',
-      bgClass: 'bg-[#3EA8E0]/20',
-      textClass: 'text-[#3EA8E0]',
-      borderClass: 'border-[#3EA8E0]/40',
-      barClass: 'bg-[#3EA8E0]'
+      bgClass: 'bg-sky-50',
+      textClass: 'text-sky-700',
+      borderClass: 'border-sky-200',
+      barClass: 'bg-sky-500'
     },
     {
       rank: 'Bậc 02',
       label: 'Bậc 02',
-      bgClass: 'bg-[#4CAF8A]/20',
-      textClass: 'text-[#4CAF8A]',
-      borderClass: 'border-[#4CAF8A]/40',
-      barClass: 'bg-[#4CAF8A]'
+      bgClass: 'bg-emerald-50',
+      textClass: 'text-emerald-700',
+      borderClass: 'border-emerald-200',
+      barClass: 'bg-emerald-500'
     },
     {
       rank: 'Bậc 2,5',
       label: 'Bậc 2,5',
-      bgClass: 'bg-[#1B5EA6]/30',
-      textClass: 'text-[#3EA8E0]',
-      borderClass: 'border-[#1B5EA6]/60',
+      bgClass: 'bg-blue-50',
+      textClass: 'text-[#1B5EA6]',
+      borderClass: 'border-blue-200',
       barClass: 'bg-[#1B5EA6]'
     },
     {
       rank: 'Bậc 03',
       label: 'Bậc 03',
-      bgClass: 'bg-[#9B7FD4]/20',
-      textClass: 'text-[#9B7FD4]',
-      borderClass: 'border-[#9B7FD4]/40',
-      barClass: 'bg-[#9B7FD4]'
+      bgClass: 'bg-violet-50',
+      textClass: 'text-violet-700',
+      borderClass: 'border-violet-200',
+      barClass: 'bg-violet-500'
     },
     {
       rank: 'Bậc 3,5',
       label: 'Bậc 3,5',
-      bgClass: 'bg-[#F9C846]/20',
-      textClass: 'text-[#F9C846]',
-      borderClass: 'border-[#F9C846]/40',
-      barClass: 'bg-[#F9C846]'
+      bgClass: 'bg-amber-50',
+      textClass: 'text-amber-800',
+      borderClass: 'border-amber-200',
+      barClass: 'bg-amber-500'
     },
     {
       rank: 'Bậc 04',
       label: 'Bậc 04',
-      bgClass: 'bg-[#F2775A]/20',
-      textClass: 'text-[#F2775A]',
-      borderClass: 'border-[#F2775A]/40',
-      barClass: 'bg-[#F2775A]'
+      bgClass: 'bg-rose-50',
+      textClass: 'text-rose-700',
+      borderClass: 'border-rose-200',
+      barClass: 'bg-rose-500'
     },
     {
       rank: 'Học việc',
       label: 'Học việc',
-      bgClass: 'bg-[#F9C846]/20',
-      textClass: 'text-[#F9C846]',
-      borderClass: 'border-[#F9C846]/40',
-      barClass: 'bg-[#F9C846]'
+      bgClass: 'bg-amber-50',
+      textClass: 'text-amber-800',
+      borderClass: 'border-amber-200',
+      barClass: 'bg-amber-400'
     },
     {
       rank: 'Khác',
       label: 'Khác / Chưa phân bậc',
-      bgClass: 'bg-[#1A3A5C]',
-      textClass: 'text-[#3EA8E0]',
-      borderClass: 'border-[#1B5EA6]/50',
-      barClass: 'bg-[#1B5EA6]'
+      bgClass: 'bg-slate-100',
+      textClass: 'text-slate-700',
+      borderClass: 'border-slate-200',
+      barClass: 'bg-slate-400'
     }
   ];
 

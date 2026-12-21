@@ -1,6 +1,12 @@
 import Papa from 'papaparse';
 import { normalizeDateToIso } from './utils/dateUtils';
 import { normalizeFacilityName } from './utils/facilityUtils';
+import {
+  fetchAdminCtvEvaluations,
+  fetchAdminCtvHandlingSheetData,
+  postToAppsScriptWebhook,
+  resolveDriveFolderEntries,
+} from './adminCtv/lib/serverDataHelpers';
 
 export interface Env {
   ASSETS: {
@@ -17,6 +23,7 @@ export interface Env {
   GEMINI_API_KEY?: string;
   NEW_SHEET_APPS_SCRIPT_URL?: string;
   WEEKLY_WARNING_SHEET_ID?: string;
+  GOOGLE_SHEET_WEBHOOK_URL?: string;
 }
 
 const FACILITY_SHEET_ID = '1LbB-hXbLQ1DdghvM4xw-nyqBfPj-lZpHSeuEhjQ5xEY';
@@ -1492,6 +1499,194 @@ export default {
       }
     }
 
+    // ADMIN & CTV MONITORING (Giám sát Lễ tân &CTV) API ROUTES
+    if (url.pathname === '/api/evaluations' && request.method === 'GET') {
+      try {
+        const data = await fetchAdminCtvEvaluations();
+        return weeklyJson(data);
+      } catch (error) {
+        return weeklyJson({
+          error: error instanceof Error ? error.message : 'Lỗi không xác định khi tải dữ liệu.',
+        }, 502);
+      }
+    }
+
+    if (url.pathname === '/api/handling-sheet' && request.method === 'GET') {
+      try {
+        const data = await fetchAdminCtvHandlingSheetData(null);
+        return weeklyJson(data);
+      } catch (error) {
+        return weeklyJson({
+          error: error instanceof Error ? error.message : 'Lỗi không xác định khi đọc sheet xử lý.',
+        }, 502);
+      }
+    }
+
+    if (url.pathname === '/api/handling-sheet/sync-status' && request.method === 'GET') {
+      const hasWebhook = Boolean(env.GOOGLE_SHEET_WEBHOOK_URL?.trim());
+      return weeklyJson({
+        configured: hasWebhook,
+        mode: hasWebhook ? 'webhook' : 'unconfigured',
+      });
+    }
+
+    if (url.pathname === '/api/handling-sheet/sync' && request.method === 'POST') {
+      try {
+        const body = (await request.json().catch(() => null)) as {
+          dateRangeText?: string;
+          month?: string;
+          weekLabel?: string;
+          cutoffDateText?: string;
+          items?: unknown[];
+        } | null;
+        if (!body?.dateRangeText || !body?.month || !body?.weekLabel || !body?.cutoffDateText || !Array.isArray(body?.items)) {
+          return weeklyJson({ error: 'Dữ liệu đồng bộ lên Google Sheet không hợp lệ.' }, 400);
+        }
+        const webhookUrl = env.GOOGLE_SHEET_WEBHOOK_URL?.trim() || '';
+        if (!webhookUrl) {
+          return weeklyJson({
+            needsSetup: true,
+            error: 'Sheet xử lý chưa gắn kết nối ghi tự động (cần cài đặt GOOGLE_SHEET_WEBHOOK_URL hoặc đăng nhập Google để đồng bộ trực tiếp).',
+          }, 503);
+        }
+        const result = await postToAppsScriptWebhook(webhookUrl, {
+          action: 'sync',
+          dateRangeText: body.dateRangeText,
+          month: body.month,
+          weekLabel: body.weekLabel,
+          cutoffDateText: body.cutoffDateText,
+          items: body.items,
+        });
+        return weeklyJson(result);
+      } catch (error) {
+        return weeklyJson({
+          error: error instanceof Error ? error.message : 'Không thể ghi dữ liệu lên Google Sheet.',
+        }, 502);
+      }
+    }
+
+    if (url.pathname === '/api/handling-sheet/stamp' && request.method === 'POST') {
+      try {
+        const body = (await request.json().catch(() => null)) as {
+          updates?: { sheetName?: string; rowNumber: number; dateText: string }[];
+        } | null;
+        if (!Array.isArray(body?.updates)) {
+          return weeklyJson({ error: 'Danh sách cập nhật ngày duyệt không hợp lệ.' }, 400);
+        }
+        const webhookUrl = env.GOOGLE_SHEET_WEBHOOK_URL?.trim() || '';
+        if (!webhookUrl) {
+          return weeklyJson({
+            needsSetup: true,
+            error: 'Sheet xử lý chưa gắn kết nối ghi tự động (cần cài đặt GOOGLE_SHEET_WEBHOOK_URL hoặc đăng nhập Google để đồng bộ trực tiếp).',
+          }, 503);
+        }
+        const result = await postToAppsScriptWebhook<{ updatedCount?: number }>(webhookUrl, {
+          action: 'stamp',
+          updates: body.updates,
+        });
+        return weeklyJson({ updatedCount: Number(result.updatedCount ?? body.updates.length) });
+      } catch (error) {
+        return weeklyJson({
+          error: error instanceof Error ? error.message : 'Không thể ghi ngày duyệt vào cột Thời gian cập nhật.',
+        }, 502);
+      }
+    }
+
+    if (url.pathname === '/api/evidence/resolve' && request.method === 'GET') {
+      try {
+        const rawUrl = (url.searchParams.get('url') || '').trim();
+        if (!rawUrl) {
+          return weeklyJson({ error: 'Thiếu URL minh chứng.' }, 400);
+        }
+        let parsed: URL;
+        try {
+          parsed = new URL(rawUrl);
+        } catch {
+          return weeklyJson({ error: 'URL minh chứng không hợp lệ.' }, 400);
+        }
+        if (
+          parsed.protocol !== 'https:' ||
+          (parsed.hostname !== 'drive.google.com' && parsed.hostname !== 'docs.google.com')
+        ) {
+          return weeklyJson({ error: 'Chỉ hỗ trợ xem trước liên kết Google Drive.' }, 400);
+        }
+        const forceRefresh = url.searchParams.get('refresh') === '1';
+        const folderMatch = /\/folders\/([a-zA-Z0-9_-]{10,120})/.exec(parsed.pathname);
+        if (folderMatch) {
+          const items = await resolveDriveFolderEntries(folderMatch[1], 0, forceRefresh);
+          return new Response(JSON.stringify({ items }), {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': forceRefresh ? 'no-store' : 'public, max-age=300',
+            },
+          });
+        }
+        const fileMatch = /\/file\/d\/([a-zA-Z0-9_-]{10,120})/.exec(parsed.pathname);
+        const paramId = parsed.searchParams.get('id') || '';
+        const fileId = fileMatch?.[1] || (/^[a-zA-Z0-9_-]{10,120}$/.test(paramId) ? paramId : '');
+        if (fileId) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  fileId,
+                  title: 'Ảnh minh chứng',
+                  viewUrl: rawUrl,
+                  thumbUrl: `/api/evidence/image?id=${encodeURIComponent(fileId)}&w=400`,
+                  fullUrl: `/api/evidence/image?id=${encodeURIComponent(fileId)}&w=1600`,
+                },
+              ],
+            }),
+            {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Cache-Control': 'public, max-age=300',
+              },
+            }
+          );
+        }
+        return weeklyJson({ items: [] });
+      } catch {
+        return weeklyJson({ items: [] }, 502);
+      }
+    }
+
+    if (url.pathname === '/api/evidence/image' && request.method === 'GET') {
+      try {
+        const id = (url.searchParams.get('id') || '').trim();
+        const rawWidth = (url.searchParams.get('w') || '800').trim();
+        if (!/^[a-zA-Z0-9_-]{10,120}$/.test(id)) {
+          return new Response(null, { status: 400 });
+        }
+        const allowedWidths = new Set(['400', '800', '1600']);
+        const width = allowedWidths.has(rawWidth) ? rawWidth : '800';
+        const upstream = await fetch(
+          `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${width}`,
+          {
+            headers: {
+              'User-Agent': 'Mozilla/5.0',
+              Accept: 'image/*',
+            },
+            signal: AbortSignal.timeout(12_000),
+          }
+        );
+        const contentType = upstream.headers.get('content-type') || '';
+        if (!upstream.ok || !contentType.startsWith('image/')) {
+          return new Response(null, { status: 404 });
+        }
+        return new Response(upstream.body, {
+          status: 200,
+          headers: {
+            'Content-Type': contentType,
+            'Cache-Control': 'public, max-age=3600',
+          },
+        });
+      } catch {
+        return new Response(null, { status: 502 });
+      }
+    }
 
     // Part 1 consumes the full review ledger CSV through this same-origin endpoint.
     if (url.pathname === '/api/hygiene-review-sheet-data' && request.method === 'GET') {

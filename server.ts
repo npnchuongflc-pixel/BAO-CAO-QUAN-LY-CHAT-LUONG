@@ -1,10 +1,22 @@
 import express from 'express';
+import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import Papa from 'papaparse';
+import {
+  fetchAdminCtvEvaluations,
+  fetchAdminCtvHandlingSheetData,
+  postToAppsScriptWebhook,
+  resolveDriveFolderEntries,
+} from './src/adminCtv/lib/serverDataHelpers.ts';
+import {
+  stampApprovalDatesToSheet,
+  syncHandlingReportToSheet,
+  type HandlingReportItem,
+} from './src/adminCtv/lib/googleSheetsSync.ts';
 
 dotenv.config();
 
@@ -3146,6 +3158,321 @@ app.post('/api/teaching-violation-resolutions', (req, res) => {
       success: false,
       message: err?.message || 'Không thể lưu tiến độ xử lý vi phạm.',
     });
+  }
+});
+
+// =========================================================================
+// ADMIN & CTV MONITORING (Giám sát Lễ tân &CTV) API ROUTES
+// =========================================================================
+interface AdminCtvServiceAccountCredentials {
+  client_email: string;
+  private_key: string;
+  token_uri?: string;
+}
+
+let cachedAdminCtvSaToken: { token: string; expiresAt: number } | null = null;
+
+function readAdminCtvServiceAccountCredentials(): AdminCtvServiceAccountCredentials | null {
+  const rawJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson) as Partial<AdminCtvServiceAccountCredentials>;
+      if (parsed.client_email && parsed.private_key) {
+        return {
+          client_email: parsed.client_email,
+          private_key: parsed.private_key.replace(/\\n/g, '\n'),
+          token_uri: parsed.token_uri || 'https://oauth2.googleapis.com/token',
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+  const clientEmail = process.env.GOOGLE_CLIENT_EMAIL?.trim();
+  const privateKey = process.env.GOOGLE_PRIVATE_KEY?.trim();
+  if (clientEmail && privateKey) {
+    return {
+      client_email: clientEmail,
+      private_key: privateKey.replace(/\\n/g, '\n'),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    };
+  }
+  return null;
+}
+
+function getAdminCtvWebhookUrl(): string {
+  return process.env.GOOGLE_SHEET_WEBHOOK_URL?.trim() || '';
+}
+
+function base64UrlEncodeAdminCtv(input: string | Buffer): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+async function getAdminCtvServiceAccountToken(): Promise<string | null> {
+  const creds = readAdminCtvServiceAccountCredentials();
+  if (!creds) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (cachedAdminCtvSaToken && cachedAdminCtvSaToken.expiresAt > nowSec + 60) {
+    return cachedAdminCtvSaToken.token;
+  }
+  const tokenUri = creds.token_uri || 'https://oauth2.googleapis.com/token';
+  const header = base64UrlEncodeAdminCtv(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claimSet = base64UrlEncodeAdminCtv(
+    JSON.stringify({
+      iss: creds.client_email,
+      scope: 'https://www.googleapis.com/auth/spreadsheets',
+      aud: tokenUri,
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+  );
+  const signingInput = `${header}.${claimSet}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(signingInput);
+  signer.end();
+  const signature = base64UrlEncodeAdminCtv(signer.sign(creds.private_key));
+  const assertion = `${signingInput}.${signature}`;
+
+  const tokenRes = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }).toString(),
+  });
+  const tokenJson = (await tokenRes.json().catch(() => null)) as
+    | { access_token?: string; expires_in?: number; error_description?: string; error?: string }
+    | null;
+  if (!tokenRes.ok || !tokenJson?.access_token) {
+    throw new Error(
+      tokenJson?.error_description ||
+        tokenJson?.error ||
+        `Không thể xác thực Service Account Google (${tokenRes.status}).`
+    );
+  }
+  cachedAdminCtvSaToken = {
+    token: tokenJson.access_token,
+    expiresAt: nowSec + Number(tokenJson.expires_in ?? 3600),
+  };
+  return cachedAdminCtvSaToken.token;
+}
+
+app.get('/api/evaluations', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = await fetchAdminCtvEvaluations();
+    res.json(data);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Lỗi không xác định khi tải dữ liệu.';
+    res.status(502).json({ error: message });
+  }
+});
+
+app.get('/api/handling-sheet', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const saToken = await getAdminCtvServiceAccountToken().catch(() => null);
+    const data = await fetchAdminCtvHandlingSheetData(saToken);
+    res.json(data);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Lỗi không xác định khi đọc sheet xử lý.';
+    res.status(502).json({ error: message });
+  }
+});
+
+app.get('/api/handling-sheet/sync-status', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const hasServiceAccount = Boolean(readAdminCtvServiceAccountCredentials());
+  const hasWebhook = Boolean(getAdminCtvWebhookUrl());
+  const mode = hasServiceAccount
+    ? 'service_account'
+    : hasWebhook
+      ? 'webhook'
+      : 'unconfigured';
+  res.json({
+    configured: hasServiceAccount || hasWebhook,
+    mode,
+  });
+});
+
+app.post('/api/handling-sheet/sync', async (req, res) => {
+  try {
+    const { dateRangeText, month, weekLabel, cutoffDateText, items } = (req.body ?? {}) as {
+      dateRangeText?: string;
+      month?: string;
+      weekLabel?: string;
+      cutoffDateText?: string;
+      items?: HandlingReportItem[];
+    };
+    if (!dateRangeText || !month || !weekLabel || !cutoffDateText || !Array.isArray(items)) {
+      res.status(400).json({ error: 'Dữ liệu đồng bộ lên Google Sheet không hợp lệ.' });
+      return;
+    }
+    const saToken = await getAdminCtvServiceAccountToken();
+    if (saToken) {
+      const result = await syncHandlingReportToSheet({
+        accessToken: saToken,
+        dateRangeText,
+        month,
+        weekLabel,
+        cutoffDateText,
+        items,
+      });
+      res.json(result);
+      return;
+    }
+    const webhookUrl = getAdminCtvWebhookUrl();
+    if (webhookUrl) {
+      const result = await postToAppsScriptWebhook(webhookUrl, {
+        action: 'sync',
+        dateRangeText,
+        month,
+        weekLabel,
+        cutoffDateText,
+        items,
+      });
+      res.json(result);
+      return;
+    }
+    res.status(503).json({
+      needsSetup: true,
+      error:
+        'Sheet xử lý chưa gắn kết nối ghi tự động (cần cài đặt GOOGLE_SHEET_WEBHOOK_URL hoặc GOOGLE_SERVICE_ACCOUNT_JSON).',
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'Không thể ghi dữ liệu lên Google Sheet.';
+    res.status(502).json({ error: message });
+  }
+});
+
+app.post('/api/handling-sheet/stamp', async (req, res) => {
+  try {
+    const { updates } = (req.body ?? {}) as {
+      updates?: { sheetName?: string; rowNumber: number; dateText: string }[];
+    };
+    if (!Array.isArray(updates)) {
+      res.status(400).json({ error: 'Danh sách cập nhật ngày duyệt không hợp lệ.' });
+      return;
+    }
+    const saToken = await getAdminCtvServiceAccountToken();
+    if (saToken) {
+      const updatedCount = await stampApprovalDatesToSheet(saToken, updates);
+      res.json({ updatedCount });
+      return;
+    }
+    const webhookUrl = getAdminCtvWebhookUrl();
+    if (webhookUrl) {
+      const result = await postToAppsScriptWebhook<{ updatedCount?: number }>(webhookUrl, {
+        action: 'stamp',
+        updates,
+      });
+      res.json({ updatedCount: Number(result.updatedCount ?? updates.length) });
+      return;
+    }
+    res.status(503).json({
+      needsSetup: true,
+      error:
+        'Sheet xử lý chưa gắn kết nối ghi tự động (cần cài đặt GOOGLE_SHEET_WEBHOOK_URL hoặc GOOGLE_SERVICE_ACCOUNT_JSON).',
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Không thể ghi ngày duyệt vào cột Thời gian cập nhật.';
+    res.status(502).json({ error: message });
+  }
+});
+
+app.get('/api/evidence/resolve', async (req, res) => {
+  try {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Thiếu URL minh chứng.' });
+      return;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'URL minh chứng không hợp lệ.' });
+      return;
+    }
+    if (
+      parsed.protocol !== 'https:' ||
+      (parsed.hostname !== 'drive.google.com' && parsed.hostname !== 'docs.google.com')
+    ) {
+      res.status(400).json({ error: 'Chỉ hỗ trợ xem trước liên kết Google Drive.' });
+      return;
+    }
+    const forceRefresh = req.query.refresh === '1';
+    const folderMatch = /\/folders\/([a-zA-Z0-9_-]{10,120})/.exec(parsed.pathname);
+    if (folderMatch) {
+      const items = await resolveDriveFolderEntries(folderMatch[1], 0, forceRefresh);
+      res.setHeader('Cache-Control', forceRefresh ? 'no-store' : 'public, max-age=300');
+      res.json({ items });
+      return;
+    }
+    const fileMatch = /\/file\/d\/([a-zA-Z0-9_-]{10,120})/.exec(parsed.pathname);
+    const paramId = parsed.searchParams.get('id') || '';
+    const fileId = fileMatch?.[1] || (/^[a-zA-Z0-9_-]{10,120}$/.test(paramId) ? paramId : '');
+    if (fileId) {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json({
+        items: [
+          {
+            fileId,
+            title: 'Ảnh minh chứng',
+            viewUrl: rawUrl,
+            thumbUrl: `/api/evidence/image?id=${encodeURIComponent(fileId)}&w=400`,
+            fullUrl: `/api/evidence/image?id=${encodeURIComponent(fileId)}&w=1600`,
+          },
+        ],
+      });
+      return;
+    }
+    res.json({ items: [] });
+  } catch {
+    res.status(502).json({ items: [] });
+  }
+});
+
+app.get('/api/evidence/image', async (req, res) => {
+  try {
+    const id = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+    const rawWidth = typeof req.query.w === 'string' ? req.query.w.trim() : '800';
+    if (!/^[a-zA-Z0-9_-]{10,120}$/.test(id)) {
+      res.status(400).end();
+      return;
+    }
+    const allowedWidths = new Set(['400', '800', '1600']);
+    const width = allowedWidths.has(rawWidth) ? rawWidth : '800';
+    const upstream = await fetch(
+      `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${width}`,
+      {
+        headers: {
+          'User-Agent': 'Mozilla/5.0',
+          Accept: 'image/*',
+        },
+        signal: AbortSignal.timeout(12000),
+      }
+    );
+    const contentType = upstream.headers.get('content-type') || '';
+    if (!upstream.ok || !contentType.startsWith('image/')) {
+      res.status(404).end();
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buf);
+  } catch {
+    res.status(502).end();
   }
 });
 

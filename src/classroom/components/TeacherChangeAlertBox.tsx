@@ -38,22 +38,22 @@ export const TeacherChangeAlertBox: React.FC<Props> = ({
   }, [changes, selectedDayId, selectedDayDate, selectedDayFullDate]);
 
   return (
-    <div className="pt-2 border-t border-[#1B5EA6]/30">
+    <div className="pt-3 border-t border-slate-100">
       {dayChanges.length > 0 ? (
-        /* Ô CẢNH BÁO KHI CÓ THAY ĐỔI NGƯỜI THỰC TẾ (#F2775A) */
-        <div className="bg-gradient-to-r from-[#1A3A5C] to-[#1B5EA6]/20 border border-[#F2775A]/50 rounded-xl p-3 transition-all shadow-md">
+        /* Ô CẢNH BÁO KHI CÓ THAY ĐỔI NGƯỜI THỰC TẾ */
+        <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-3.5 transition-all">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <div className="p-1 rounded-md bg-[#F2775A]/20 text-[#F2775A] border border-[#F2775A]/40 shrink-0">
-                <AlertTriangle className="w-4 h-4 animate-pulse" />
+              <div className="p-1.5 rounded-lg bg-rose-100 text-rose-600 border border-rose-200 shrink-0">
+                <AlertTriangle className="w-4 h-4" />
               </div>
-              <span className="text-xs font-bold text-[#F2775A] uppercase tracking-wide">
+              <span className="text-xs font-bold text-rose-700 uppercase tracking-wide">
                 Cảnh báo thay đổi ({selectedDayName}):
               </span>
-              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#F2775A]/20 text-[#F2775A] border border-[#F2775A]/40 font-mono">
+              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200 font-mono">
                 {dayChanges.length} lượt đổi thực tế
               </span>
-              <span className="hidden sm:inline text-xs text-slate-300">
+              <span className="hidden sm:inline text-xs text-slate-600">
                 • Chỉ cảnh báo khi ngày sửa trùng với ngày thực tế
               </span>
             </div>
@@ -63,17 +63,17 @@ export const TeacherChangeAlertBox: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => onClearDayChanges(selectedDayId)}
-                  className="flex items-center gap-1 text-xs font-semibold text-slate-200 hover:text-[#4CAF8A] bg-[#1A3A5C] hover:bg-[#4CAF8A]/20 border border-[#1B5EA6]/60 hover:border-[#4CAF8A]/50 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                  className="flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 bg-white border border-emerald-200 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
                   title="Đã xem và xác nhận các thay đổi này"
                 >
-                  <Check className="w-3.5 h-3.5 text-[#4CAF8A]" />
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
                   <span>Đã duyệt</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setIsExpanded(!isExpanded)}
-                className="p-1 text-slate-300 hover:text-white rounded-lg hover:bg-[#1B5EA6]/30 transition-colors cursor-pointer"
+                className="p-1 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-rose-100/70 transition-colors cursor-pointer"
                 title={isExpanded ? 'Thu gọn' : 'Mở rộng'}
               >
                 {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -87,33 +87,33 @@ export const TeacherChangeAlertBox: React.FC<Props> = ({
               {dayChanges.map((change) => (
                 <div
                   key={change.id}
-                  className="bg-[#0d1b2a]/80 border border-[#F2775A]/30 hover:border-[#F2775A]/60 rounded-xl p-2.5 transition-all text-xs shadow-sm"
+                  className="bg-white border border-rose-200/80 hover:border-rose-300 rounded-xl p-3 transition-all text-xs shadow-xs"
                 >
                   {/* Hàng 1: Đổi ai thành ai & Thời gian đổi */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[11px] font-bold text-[#F9C846] uppercase tracking-wide">
+                      <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wide">
                         Đổi:
                       </span>
-                      <span className="bg-[#F2775A]/15 text-[#F2775A] line-through px-2 py-0.5 rounded-lg text-xs font-medium border border-[#F2775A]/35">
+                      <span className="bg-rose-50 text-rose-700 line-through px-2 py-0.5 rounded-lg text-xs font-medium border border-rose-200">
                         {change.oldTeacher}
                       </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-[#F9C846] shrink-0" />
-                      <span className="bg-[#4CAF8A]/20 text-[#4CAF8A] px-2 py-0.5 rounded-lg text-xs font-bold border border-[#4CAF8A]/40">
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-lg text-xs font-bold border border-emerald-200">
                         {change.newTeacher}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                      <div className="flex items-center gap-1 text-[11px] text-[#F9C846] font-mono bg-[#1B5EA6]/30 px-2 py-0.5 rounded-lg border border-[#F9C846]/30">
-                        <Clock className="w-3 h-3 text-[#F9C846]" />
+                      <div className="flex items-center gap-1 text-[11px] text-amber-800 font-mono bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200">
+                        <Clock className="w-3 h-3 text-amber-600" />
                         <span>{change.changeTime}</span>
                       </div>
                       {onClearSingleChange && (
                         <button
                           type="button"
                           onClick={() => onClearSingleChange(change.id)}
-                          className="text-slate-400 hover:text-[#F2775A] p-1 transition-colors rounded hover:bg-[#F2775A]/10 cursor-pointer"
+                          className="text-slate-400 hover:text-rose-600 p-1 transition-colors rounded hover:bg-rose-50 cursor-pointer"
                           title="Xóa lượt đổi này"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -123,12 +123,12 @@ export const TeacherChangeAlertBox: React.FC<Props> = ({
                   </div>
 
                   {/* Hàng 2: Cơ sở, Ca dạy & Bộ môn */}
-                  <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-slate-300 pt-1.5 mt-1.5 border-t border-[#1B5EA6]/30 font-medium">
-                    <span className="text-[#3EA8E0] font-semibold">📍 {change.campus}</span>
-                    <span>Ca: <strong className="text-white font-mono">{change.timeSlot}</strong> ({change.subject})</span>
-                    <span>Vị trí: <strong className="text-white">{change.role}</strong></span>
+                  <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs text-slate-600 pt-2 mt-2 border-t border-slate-100 font-medium">
+                    <span className="text-[#1B5EA6] font-semibold">📍 {change.campus}</span>
+                    <span>Ca: <strong className="text-slate-900 font-mono">{change.timeSlot}</strong> ({change.subject})</span>
+                    <span>Vị trí: <strong className="text-slate-900">{change.role}</strong></span>
                     {change.note && (
-                      <span className="text-slate-400 italic">({change.note})</span>
+                      <span className="text-slate-500 italic">({change.note})</span>
                     )}
                   </div>
                 </div>
@@ -137,17 +137,17 @@ export const TeacherChangeAlertBox: React.FC<Props> = ({
           )}
         </div>
       ) : (
-        /* Ô TRẠNG THÁI GỌN GÀNG KHI CHƯA CÓ THAY ĐỔI (#4CAF8A) */
-        <div className="flex items-center justify-between gap-2 bg-[#1A3A5C]/80 border border-[#4CAF8A]/35 rounded-xl px-3 py-2 text-xs shadow-sm">
-          <div className="flex items-center gap-2 text-slate-200 truncate">
-            <CheckCircle2 className="w-4 h-4 text-[#4CAF8A] shrink-0" />
+        /* Ô TRẠNG THÁI GỌN GÀNG KHI CHƯA CÓ THAY ĐỔI */
+        <div className="flex items-center justify-between gap-2 bg-emerald-50/70 border border-emerald-200 rounded-xl px-3.5 py-2.5 text-xs">
+          <div className="flex items-center gap-2 text-slate-700 truncate">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span className="truncate">
-              <strong className="text-[#4CAF8A]">Cảnh báo ({selectedDayName}):</strong> Chưa có thay đổi nhân sự trong ngày thực tế • Toàn bộ GV đúng theo link Google Sheet
+              <strong className="text-emerald-700">Cảnh báo ({selectedDayName}):</strong> Chưa có thay đổi nhân sự trong ngày thực tế • Toàn bộ GV đúng theo link Google Sheet
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 text-xs text-[#4CAF8A] shrink-0 font-mono">
-            <span className="w-2 h-2 rounded-full bg-[#4CAF8A] shrink-0" />
+          <div className="flex items-center gap-1.5 text-xs text-emerald-700 shrink-0 font-medium">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
             <span className="hidden sm:inline font-semibold">Tự động đồng bộ</span>
           </div>
         </div>

@@ -165,25 +165,25 @@ export const CalendarDatePicker: React.FC<Props> = ({
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center justify-between gap-3 bg-[#1A3A5C] text-white hover:bg-[#1B5EA6]/30 px-3.5 py-2 rounded-xl shadow-sm border border-[#1B5EA6]/70 transition-all font-sans cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#3EA8E0] min-w-[210px]"
+        className="flex items-center justify-between gap-3 bg-white text-slate-900 hover:bg-slate-50 px-3.5 py-2 rounded-xl shadow-xs border border-slate-200 hover:border-sky-300 transition-all font-sans cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-100 focus:border-[#1B5EA6] min-w-[210px]"
       >
-        <span className="font-mono text-sm font-semibold tracking-tight text-white">
+        <span className="font-mono text-sm font-semibold tracking-tight text-slate-900">
           {formattedInputDate}
         </span>
         <div className="flex items-center gap-1.5">
-          <span className="text-xs font-bold text-[#3EA8E0] bg-[#1B5EA6]/30 px-2 py-0.5 rounded-md border border-[#1B5EA6]/50">
+          <span className="text-xs font-bold text-[#1B5EA6] bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
             {currentDayConfig.name}
           </span>
-          <CalendarIcon className="w-4 h-4 text-[#3EA8E0]" />
+          <CalendarIcon className="w-4 h-4 text-[#1B5EA6]" />
         </div>
       </button>
 
       {/* Popover Calendar View */}
       {isOpen && (
-        <div className="absolute right-0 top-full mt-2 z-50 w-76 bg-[#1A3A5C] text-white rounded-2xl shadow-2xl border-2 border-[#1B5EA6] p-4.5 animate-in fade-in zoom-in-95 duration-100">
+        <div className="absolute right-0 top-full mt-2 z-50 w-76 bg-white text-slate-900 rounded-2xl shadow-xl border border-slate-200 p-4 animate-in fade-in zoom-in-95 duration-100">
           {/* Calendar Header with Month/Year and navigation arrows */}
-          <div className="flex items-center justify-between mb-3 px-1 border-b border-[#1B5EA6]/40 pb-2.5">
-            <div className="font-bold text-sm text-white">
+          <div className="flex items-center justify-between mb-3 px-1 border-b border-slate-100 pb-2.5">
+            <div className="font-bold text-sm text-slate-900">
               {monthNamesVi[currentMonth]} {currentYear}
             </div>
 
@@ -191,7 +191,7 @@ export const CalendarDatePicker: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handlePrevMonth}
-                className="p-1 rounded-lg hover:bg-[#1B5EA6]/40 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
                 title="Tháng trước"
               >
                 <ChevronUp className="w-4 h-4" />
@@ -199,7 +199,7 @@ export const CalendarDatePicker: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handleNextMonth}
-                className="p-1 rounded-lg hover:bg-[#1B5EA6]/40 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
                 title="Tháng sau"
               >
                 <ChevronDown className="w-4 h-4" />
@@ -208,7 +208,7 @@ export const CalendarDatePicker: React.FC<Props> = ({
           </div>
 
           {/* Days of week header (H B T N S B C) */}
-          <div className="grid grid-cols-7 gap-1 text-center mb-1 text-xs font-semibold text-[#3EA8E0]">
+          <div className="grid grid-cols-7 gap-1 text-center mb-1 text-xs font-bold text-[#1B5EA6]">
             {weekDays.map((wd, i) => (
               <div key={i} className="py-1">
                 {wd}
@@ -235,17 +235,17 @@ export const CalendarDatePicker: React.FC<Props> = ({
                   }}
                   className={`h-8 w-8 mx-auto rounded-full flex items-center justify-center font-medium transition-all relative ${
                     isMatchSelected
-                      ? 'bg-[#1B5EA6] text-white font-bold shadow-md shadow-[#1B5EA6]/50 ring-2 ring-[#3EA8E0]'
+                      ? 'bg-[#1B5EA6] text-white font-bold shadow-xs ring-2 ring-sky-200'
                       : hasSchedule
-                      ? 'bg-[#1B5EA6]/30 text-[#3EA8E0] hover:bg-[#1B5EA6]/60 font-bold border border-[#1B5EA6]/60 cursor-pointer'
+                      ? 'bg-sky-50 text-[#1B5EA6] hover:bg-sky-100 font-bold border border-sky-200 cursor-pointer'
                       : !cell.isCurrentMonth
-                      ? 'text-slate-600 cursor-not-allowed opacity-30'
-                      : 'text-slate-500 cursor-not-allowed'
+                      ? 'text-slate-300 cursor-not-allowed opacity-60'
+                      : 'text-slate-400 cursor-not-allowed'
                   }`}
                 >
                   <span>{cell.day}</span>
                   {hasSchedule && !isMatchSelected && (
-                    <span className="absolute bottom-0.5 w-1 h-1 rounded-full bg-[#4CAF8A]" />
+                    <span className="absolute bottom-0.5 w-1 h-1 rounded-full bg-emerald-500" />
                   )}
                 </button>
               );
@@ -253,15 +253,15 @@ export const CalendarDatePicker: React.FC<Props> = ({
           </div>
 
           {/* Footer note: Dynamic date from sheet link */}
-          <div className="mt-3 pt-2.5 border-t border-[#1B5EA6]/30 flex items-center justify-between text-[11px] text-slate-400">
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
             <div className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#4CAF8A]" />
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
               <span>Link Sheet tự động</span>
             </div>
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              className="text-[#3EA8E0] hover:underline font-semibold"
+              className="text-[#1B5EA6] hover:underline font-semibold cursor-pointer"
             >
               Đóng
             </button>

@@ -7,6 +7,7 @@ import {
   GraduationCap,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Video,
 } from 'lucide-react';
 import {
@@ -53,6 +54,11 @@ const ClassroomReportModule = lazy(() =>
     default: m.ClassroomReportModule,
   }))
 );
+const AdminCtvReportModule = lazy(() =>
+  import('../../adminCtv/AdminCtvReportModule').then((m) => ({
+    default: m.AdminCtvReportModule,
+  }))
+);
 
 const INITIAL_FILTERS: TeachingFilterState = {
   month: 'current',
@@ -74,6 +80,7 @@ type ReportViewMode =
   | 'looker-camera'
   | 'camera-status'
   | 'classroom-report'
+  | 'admin-ctv'
   | 'audit-log'
   | 'standards-6'
   | 'ranking';
@@ -231,29 +238,29 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
         {/* Top Module Sub-Navigation Bar (Matched to FacilityQualityModule) */}
         <header className="bg-white border-b border-slate-200/90 sticky top-0 z-30 shadow-2xs print:hidden">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 sm:py-3">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
               {/* Left branding */}
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 shrink-0 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1B5EA6] to-[#0D3866] text-white flex items-center justify-center shadow-xs shrink-0 ring-1 ring-black/5">
                   <Video className="w-5 h-5 text-white" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h1 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h1 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight whitespace-nowrap">
                       Báo cáo giám sát qua camera
                     </h1>
-                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/80 shrink-0">
+                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200/80 shrink-0">
                       Live Sync
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5 truncate hidden sm:block">
-                    Theo dõi chất lượng giảng dạy, lịch lớp học &amp; hiện trạng camera cơ sở
+                    Giảng dạy, lịch lớp học, hiện trạng camera &amp; lễ tân/CTV
                   </p>
                 </div>
               </div>
 
               {/* Right: Segmented Sub-Navigation Bar */}
-              <div className="flex items-center gap-2 self-stretch lg:self-auto">
+              <div className="flex items-center gap-2 self-stretch xl:self-auto min-w-0">
                 <nav
                   aria-label="Phân hệ giám sát camera"
                   className="inline-flex w-full sm:w-auto p-1 bg-slate-100 rounded-xl border border-slate-200/80 shadow-2xs gap-1 overflow-x-auto custom-scrollbar"
@@ -262,7 +269,7 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
                   <button
                     type="button"
                     onClick={() => setViewMode('looker-camera')}
-                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3 sm:px-3.5 py-2 rounded-lg text-xs sm:text-sm transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
+                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-[13px] transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
                       viewMode === 'looker-camera' ||
                       viewMode === 'audit-log' ||
                       viewMode === 'standards-6' ||
@@ -284,7 +291,7 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
                     />
                     <span>Giám Sát Giảng Dạy</span>
                     <span
-                      className={`text-[11px] font-mono font-semibold tabular-nums px-2 py-0.5 rounded-md ${
+                      className={`text-[10.5px] font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
                         viewMode === 'looker-camera' ||
                         viewMode === 'audit-log' ||
                         viewMode === 'standards-6' ||
@@ -297,30 +304,49 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
                     </span>
                   </button>
 
-                  {/* Tab 2: Báo Cáo Lớp Học */}
+                  {/* Tab 2: Giám sát Lễ tân &CTV */}
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('admin-ctv')}
+                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-[13px] transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
+                      viewMode === 'admin-ctv'
+                        ? 'bg-white text-amber-700 shadow-xs border border-slate-200/80 font-bold'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-medium'
+                    }`}
+                    title="Xem Giám sát Lễ tân &CTV (Báo cáo Admin & CTV)"
+                  >
+                    <ShieldCheck
+                      className={`w-4 h-4 shrink-0 ${
+                        viewMode === 'admin-ctv' ? 'text-amber-600' : 'text-slate-400'
+                      }`}
+                    />
+                    <span>Giám sát Lễ tân &amp;CTV</span>
+                  </button>
+
+                  {/* Tab 3: Báo Cáo Lớp Học */}
                   <button
                     type="button"
                     onClick={() => setViewMode('classroom-report')}
-                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3 sm:px-3.5 py-2 rounded-lg text-xs sm:text-sm transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
+                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-[13px] transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
                       viewMode === 'classroom-report'
-                        ? 'bg-white text-emerald-700 shadow-xs border border-slate-200/80 font-bold'
+                        ? 'bg-white text-[#1B5EA6] shadow-xs border border-slate-200/80 font-bold'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-medium'
                     }`}
                     title="Xem Báo Cáo Lớp Học & Lịch Ca Dạy"
                   >
                     <BookOpen
                       className={`w-4 h-4 shrink-0 ${
-                        viewMode === 'classroom-report' ? 'text-emerald-600' : 'text-slate-400'
+                        viewMode === 'classroom-report' ? 'text-[#1B5EA6]' : 'text-slate-400'
                       }`}
                     />
                     <span>Báo Cáo Lớp Học</span>
                   </button>
 
-                  {/* Tab 3: Hiện Trạng Camera */}
+                  {/* Tab 4: Hiện Trạng Camera */}
                   <button
                     type="button"
                     onClick={() => setViewMode('camera-status')}
-                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3 sm:px-3.5 py-2 rounded-lg text-xs sm:text-sm transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
+                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-[13px] transition-all duration-150 cursor-pointer select-none whitespace-nowrap ${
                       viewMode === 'camera-status'
                         ? 'bg-white text-[#1B5EA6] shadow-xs border border-slate-200/80 font-bold'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-medium'
@@ -341,7 +367,7 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
                   type="button"
                   onClick={() => void loadData()}
                   disabled={loading}
-                  className="p-2 text-slate-500 hover:text-[#1B5EA6] hover:bg-slate-100 rounded-xl border border-slate-200/80 transition-colors shadow-2xs disabled:opacity-50 cursor-pointer hidden md:inline-flex"
+                  className="p-2 text-slate-500 hover:text-[#1B5EA6] hover:bg-slate-100 rounded-xl border border-slate-200/80 transition-colors shadow-2xs disabled:opacity-50 cursor-pointer hidden md:inline-flex shrink-0"
                   title="Đồng bộ / Tải lại dữ liệu Google Sheet mới nhất"
                 >
                   <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[#1B5EA6]' : ''}`} />
@@ -422,6 +448,11 @@ export const TeachingQualityTab: React.FC<TeachingQualityTabProps> = ({
               embedded
               onBack={() => setViewMode('looker-camera')}
             />
+          )}
+
+          {/* VIEW: ADMIN & CTV MONITORING (Giám sát Lễ tân &CTV) */}
+          {viewMode === 'admin-ctv' && (
+            <AdminCtvReportModule onBack={() => setViewMode('looker-camera')} />
           )}
 
           {/* VIEW: FULL AUDIT LOG TABLE */}
